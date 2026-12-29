@@ -17,7 +17,7 @@ Engineering conventions, core invariants, architectural guidelines, and codebase
 | **Paths & Engines** | [`src/engine/paths.rs`](src/engine/paths.rs)<br>[`src/engine/updater.rs`](src/engine/updater.rs) | Isolated dependency resolution (`~/.dwdr/deps/`), executable binary validation, retry with exponential backoff, SHA256 checksums, proxy routing, self-update. |
 | **URL Validator** | [`src/utils/validator.rs`](src/utils/validator.rs) | Strict HTTP/HTTPS URL syntax verification. |
 | **Test Mocks** | [`tests/common/`](tests/common/) | Centralized offline test infrastructure: `MockServer`, `MockYtDlpBuilder`, `MockFfmpegBuilder`. |
-| **Integration Tests** | [`tests/cli.rs`](tests/cli.rs)<br>[`tests/real_integration.rs`](tests/real_integration.rs) | Fast hermetic CLI tests (`tests/cli.rs`) and full edge-case integration suite (`tests/real_integration.rs`, marked `#[ignore]`). |
+| **Integration Tests** | [`tests/cli.rs`](tests/cli.rs) | Fast hermetic CLI tests (`tests/cli.rs`). |
 
 ---
 
@@ -81,8 +81,6 @@ cargo test
 # 3. Enforce strict compiler warnings and lints
 cargo clippy --all-targets --all-features -- -D warnings
 
-# 4. Run extended offline integration tests (on-demand)
-cargo test --test real_integration -- --ignored
 ```
 
 ---

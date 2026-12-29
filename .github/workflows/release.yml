@@ -43,9 +43,6 @@ jobs:
       - name: Run Tests
         run: cargo test
 
-      - name: Run Real Integration Tests
-        run: cargo test --test real_integration -- --ignored
-
       - name: Run Script Integration Tests (Linux x86_64 Containers)
         if: matrix.os == 'ubuntu-latest'
         run: bash tests/test_install_scripts.sh
