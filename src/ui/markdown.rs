@@ -4,7 +4,7 @@ use crate::engine::downloader::VideoInfo;
 use crate::ui::card::wrap_text;
 use crate::ui::progress::format_eta;
 use crate::ui::text::{sanitize_display, strip_ansi, truncate_display};
-use crate::ui::theme::{ColorLevel, ThemeMode, style_cyan_to_green};
+use crate::ui::theme::{ColorLevel, ThemeMode, rgb_to_ansi256, style_cyan_to_green};
 
 pub fn style_neon_accent(text: &str, color: ColorLevel) -> String {
     match color {
@@ -64,27 +64,26 @@ pub fn render_neon_rule(width: usize, theme: &ThemeMode, color: ColorLevel) -> S
         (168, 85, 247),
         (16, 235, 160),
     ];
-    const STOPS_256: [u8; 4] = [45, 39, 135, 48];
 
-    let mut out = String::with_capacity(w * 20);
+    let mut out = String::with_capacity(w * 22 + 4);
     let denom = (w.saturating_sub(1)).max(1) as f64;
     for i in 0..w {
         let t = (i as f64 / denom) * 3.0;
         let seg = (t.floor() as usize).min(2);
         let frac = t - (seg as f64);
+        let (r0, g0, b0) = STOPS_RGB[seg];
+        let (r1, g1, b1) = STOPS_RGB[seg + 1];
+        let r = (r0 as f64 + (r1 as f64 - r0 as f64) * frac).round() as u8;
+        let g = (g0 as f64 + (g1 as f64 - g0 as f64) * frac).round() as u8;
+        let b = (b0 as f64 + (b1 as f64 - b0 as f64) * frac).round() as u8;
 
         match color {
             ColorLevel::TrueColor => {
-                let (r0, g0, b0) = STOPS_RGB[seg];
-                let (r1, g1, b1) = STOPS_RGB[seg + 1];
-                let r = (r0 as f64 + (r1 as f64 - r0 as f64) * frac).round() as u8;
-                let g = (g0 as f64 + (g1 as f64 - g0 as f64) * frac).round() as u8;
-                let b = (b0 as f64 + (b1 as f64 - b0 as f64) * frac).round() as u8;
                 out.push_str(&format!("\x1b[38;2;{};{};{}m{}", r, g, b, ch));
             }
             ColorLevel::Ansi256 => {
-                let idx = ((i * 4) / w).min(3);
-                out.push_str(&format!("\x1b[38;5;{}m{}", STOPS_256[idx], ch));
+                let code = rgb_to_ansi256(r, g, b);
+                out.push_str(&format!("\x1b[38;5;{}m{}", code, ch));
             }
             ColorLevel::Ansi16 => {
                 let idx = ((i * 4) / w).min(3);
@@ -118,12 +117,11 @@ pub fn render_shimmer_text(text: &str, tick: u64, color: ColorLevel) -> String {
         (168, 85, 247),
         (16, 235, 160),
     ];
-    const STOPS_256: [u8; 4] = [45, 39, 135, 48];
 
     let chars: Vec<char> = text.chars().collect();
     let len = chars.len().max(1);
     let offset = (tick as usize) % (len + 8);
-    let mut out = String::with_capacity(text.len() * 20);
+    let mut out = String::with_capacity(text.len() * 22 + 4);
 
     for (i, &ch) in chars.iter().enumerate() {
         // Shift phase left-to-right as `tick` advances.
@@ -131,19 +129,19 @@ pub fn render_shimmer_text(text: &str, tick: u64, color: ColorLevel) -> String {
         let t = (shifted as f64 / 15.0) * 3.0;
         let seg = (t.floor() as usize).min(2);
         let frac = t - (seg as f64);
+        let (r0, g0, b0) = STOPS_RGB[seg];
+        let (r1, g1, b1) = STOPS_RGB[seg + 1];
+        let r = (r0 as f64 + (r1 as f64 - r0 as f64) * frac).round() as u8;
+        let g = (g0 as f64 + (g1 as f64 - g0 as f64) * frac).round() as u8;
+        let b = (b0 as f64 + (b1 as f64 - b0 as f64) * frac).round() as u8;
 
         match color {
             ColorLevel::TrueColor => {
-                let (r0, g0, b0) = STOPS_RGB[seg];
-                let (r1, g1, b1) = STOPS_RGB[seg + 1];
-                let r = (r0 as f64 + (r1 as f64 - r0 as f64) * frac).round() as u8;
-                let g = (g0 as f64 + (g1 as f64 - g0 as f64) * frac).round() as u8;
-                let b = (b0 as f64 + (b1 as f64 - b0 as f64) * frac).round() as u8;
                 out.push_str(&format!("\x1b[38;2;{};{};{}m{}", r, g, b, ch));
             }
             ColorLevel::Ansi256 => {
-                let idx = (shifted / 4).min(3);
-                out.push_str(&format!("\x1b[38;5;{}m{}", STOPS_256[idx], ch));
+                let code = rgb_to_ansi256(r, g, b);
+                out.push_str(&format!("\x1b[38;5;{}m{}", code, ch));
             }
             ColorLevel::Ansi16 => {
                 let idx = (shifted / 4).min(3);

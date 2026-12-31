@@ -71,16 +71,36 @@ pub enum ColorLevel {
     None,
 }
 
+/// Converts an 8-bit RGB triple to the nearest xterm 256-color 6x6x6 cube index (16..=231).
+pub fn rgb_to_ansi256(r: u8, g: u8, b: u8) -> u8 {
+    let r6 = (r as u16 * 5 + 127) / 255;
+    let g6 = (g as u16 * 5 + 127) / 255;
+    let b6 = (b as u16 * 5 + 127) / 255;
+    (16 + 36 * r6 + 6 * g6 + b6) as u8
+}
+
 impl ColorLevel {
     /// Detects color capability level adhering to NO_COLOR and terminal traits.
     pub fn detect() -> Self {
         if std::env::var("NO_COLOR").is_ok_and(|v| !v.is_empty()) {
             return ColorLevel::None;
         }
+        let has_truecolor_host = std::env::var_os("WT_SESSION").is_some()
+            || std::env::var_os("VSCODE_PID").is_some()
+            || std::env::var("COLORTERM")
+                .ok()
+                .is_some_and(|v| v.eq_ignore_ascii_case("truecolor") || v == "24bit")
+            || std::env::var("TERM_PROGRAM").ok().is_some_and(|p| {
+                matches!(
+                    p.as_str(),
+                    "vscode" | "iTerm.app" | "WezTerm" | "Alacritty" | "kitty" | "ghostty"
+                )
+            });
         match supports_color::on(supports_color::Stream::Stdout) {
-            Some(support) if support.has_16m => ColorLevel::TrueColor,
+            Some(support) if support.has_16m || has_truecolor_host => ColorLevel::TrueColor,
             Some(support) if support.has_256 => ColorLevel::Ansi256,
             Some(support) if support.has_basic => ColorLevel::Ansi16,
+            _ if has_truecolor_host => ColorLevel::TrueColor,
             _ => ColorLevel::None,
         }
     }
@@ -212,14 +232,8 @@ pub fn style_cyan_to_green<T: Display>(text: T, ratio: f64, color: ColorLevel) -
             format!("\x1b[38;2;0;255;{}m{}\x1b[0m", blue, text)
         }
         ColorLevel::Ansi256 => {
-            // 51 is cyan, 46 is green in 256-color palette
-            let code = if r_clamped >= 0.85 {
-                46
-            } else if r_clamped >= 0.5 {
-                48
-            } else {
-                51
-            };
+            let blue = ((1.0 - r_clamped) * 255.0) as u8;
+            let code = rgb_to_ansi256(0, 255, blue);
             format!("\x1b[38;5;{}m{}\x1b[0m", code, text)
         }
         ColorLevel::Ansi16 => {
