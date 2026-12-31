@@ -86,6 +86,9 @@ mod windows_console {
     }
 
     const STD_INPUT_HANDLE: u32 = 0xFFFFFFF6;
+    const STD_OUTPUT_HANDLE: u32 = 0xFFFFFFF5;
+    const STD_ERROR_HANDLE: u32 = 0xFFFFFFF4;
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
     const CP_UTF8: u32 = 65001;
 
     static PREV_IN_MODE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
@@ -96,6 +99,16 @@ mod windows_console {
         // SAFETY: Invokes standard Win32 kernel32 console APIs with valid stack pointers
         // and checks handles against NULL and INVALID_HANDLE_VALUE (-1) before modification.
         unsafe {
+            for std_handle in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+                let handle = GetStdHandle(std_handle);
+                if !handle.is_null() && handle as isize != -1 {
+                    let mut mode: u32 = 0;
+                    if GetConsoleMode(handle, &mut mode) != 0 {
+                        SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+                    }
+                }
+            }
+
             if PREV_OUT_CP.load(std::sync::atomic::Ordering::Acquire) == 0 {
                 let out_cp = GetConsoleOutputCP();
                 if out_cp != CP_UTF8 && SetConsoleOutputCP(CP_UTF8) != 0 {

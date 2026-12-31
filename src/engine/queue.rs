@@ -1109,7 +1109,7 @@ impl QueueManager {
             .collect();
 
         println!(
-            "\n{}",
+            "\n{}\n",
             format_queue_heading(
                 &format!("Active Downloads ({}/{})", active_tasks.len(), max_parallel),
                 None
@@ -1136,7 +1136,7 @@ impl QueueManager {
         }
 
         println!(
-            "\n{}",
+            "\n{}\n",
             format_queue_heading(&format!("Queued Downloads ({})", queued_tasks.len()), None)
         );
 
@@ -1156,7 +1156,7 @@ impl QueueManager {
 
         if !failed_tasks.is_empty() {
             println!(
-                "\n{}",
+                "\n{}\n",
                 format_queue_heading(&format!("Failed Downloads ({})", failed_tasks.len()), None)
             );
             for (id, title, format_desc, err) in &failed_tasks {
@@ -1172,7 +1172,7 @@ impl QueueManager {
 
         if !completed_tasks.is_empty() {
             println!(
-                "\n{}",
+                "\n{}\n",
                 format_queue_heading(
                     &format!("Completed Downloads ({})", completed_tasks.len()),
                     None
@@ -1636,7 +1636,7 @@ impl QueueManager {
         }
 
         println!(
-            "\n{}",
+            "\n{}\n",
             format_queue_heading("Download History & Session Report", None)
         );
         for (id, title, format_desc, dir, status, prog, final_filepath) in &tasks_snapshot {
@@ -1754,7 +1754,7 @@ impl QueueManager {
             .count();
 
         println!(
-            "\n{}",
+            "\n{}\n",
             format_queue_heading(
                 &format!(
                     "Download Queue (Active Slots: {}/{}, Queued in Line: {})",

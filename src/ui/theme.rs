@@ -9,7 +9,7 @@ pub enum ThemeMode {
     Ascii,
 }
 
-/// Detects legacy/native terminals (e.g. Windows Conhost, Linux tty, dumb/vt100) where
+/// Detects legacy/native terminals (e.g. Linux tty, dumb/vt100) where
 /// Unicode box-drawing or 24-bit TrueColor can misalign or render washed-out colors.
 pub fn is_native_legacy_terminal() -> bool {
     let has_modern_host = std::env::var_os("VSCODE_PID").is_some()
@@ -25,22 +25,12 @@ pub fn is_native_legacy_terminal() -> bool {
     }
 
     if let Ok(term) = std::env::var("TERM")
-        && matches!(
-            term.as_str(),
-            "dumb" | "linux" | "vt100" | "vt220" | "xterm"
-        )
+        && matches!(term.as_str(), "dumb" | "linux" | "vt100" | "vt220")
     {
         return true;
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        true
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        false
-    }
+    false
 }
 
 impl ThemeMode {
@@ -85,7 +75,8 @@ impl ColorLevel {
         if std::env::var("NO_COLOR").is_ok_and(|v| !v.is_empty()) {
             return ColorLevel::None;
         }
-        let has_truecolor_host = std::env::var_os("WT_SESSION").is_some()
+        let has_truecolor_host = cfg!(target_os = "windows")
+            || std::env::var_os("WT_SESSION").is_some()
             || std::env::var_os("VSCODE_PID").is_some()
             || std::env::var("COLORTERM")
                 .ok()
