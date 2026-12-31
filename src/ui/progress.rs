@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use colored::Colorize;
 
+use crate::ui::markdown::style_muted;
 use crate::ui::text::{truncate_display, visible_width};
 use crate::ui::theme::{
     BREAKPOINT_COMPACT, BREAKPOINT_NARROW, BREAKPOINT_WIDE, ColorLevel, SPARKLINE_ASCII,
@@ -195,17 +196,14 @@ pub fn render_phase_stepper(phase: DownloadPhase, theme: &ThemeMode, color: Colo
         } else {
             match (theme, color) {
                 (ThemeMode::Unicode, ColorLevel::None) => format!("○ {}", name),
-                (ThemeMode::Unicode, _) => format!("○ {}", name).bright_black().to_string(),
+                (ThemeMode::Unicode, _) => style_muted(&format!("○ {}", name), color),
                 (ThemeMode::Ascii, ColorLevel::None) => format!(" {} ", name),
-                (ThemeMode::Ascii, _) => format!(" {} ", name).bright_black().to_string(),
+                (ThemeMode::Ascii, _) => style_muted(&format!(" {} ", name), color),
             }
         }
     };
 
-    let arrow_styled = match color {
-        ColorLevel::None => arrow.to_string(),
-        _ => arrow.bright_black().to_string(),
-    };
+    let arrow_styled = style_muted(arrow, color);
 
     format!(
         "{} {} {} {} {}",
@@ -392,7 +390,7 @@ fn render_sub_character_bar(
             }
             let raw: String = std::iter::repeat_n(track_char, count).collect();
             if theme == &ThemeMode::Unicode && color != ColorLevel::None {
-                buf.push_str(&raw.bright_black().to_string());
+                buf.push_str(&style_muted(&raw, color));
             } else {
                 buf.push_str(&raw);
             }

@@ -27,7 +27,7 @@ struct PromptRawGuard;
 impl Drop for PromptRawGuard {
     fn drop(&mut self) {
         let mut out = stdout();
-        let _ = execute!(out, ResetColor, cursor::Show);
+        let _ = execute!(out, ResetColor, cursor::Show, cursor::MoveToColumn(0));
         let _ = terminal::disable_raw_mode();
     }
 }
