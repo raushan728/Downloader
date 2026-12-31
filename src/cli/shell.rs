@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use colored::Colorize;
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use inquire::{Confirm, Text};
 
 use crate::cli::prompts::{interactive_config, prompt_folder_path, select_format_ext};
@@ -21,9 +22,13 @@ use crate::engine::updater::{check_core_engines_update, ensure_dependencies};
 use crate::ui::UiContext;
 use crate::ui::banner::render_banner;
 use crate::ui::card::{render_completion_card, render_error_card};
+use crate::ui::markdown::{
+    render_markdown, render_media_summary, render_neon_rule, render_section_header,
+    render_shimmer_text, render_sweep_bar,
+};
 use crate::ui::spinner::Spinner;
 use crate::ui::terminal_title::{clear_taskbar_progress, set_terminal_title, terminal_bell};
-use crate::ui::text::sanitize_display;
+use crate::ui::text::{sanitize_display, truncate_display};
 use crate::utils::validator::is_valid_url;
 
 /// Resets terminal raw mode and restores cursor and colors to prevent leaked terminal styling.
@@ -144,6 +149,7 @@ mod windows_console {
 /// Resolved parameters for launching or queueing a media download.
 pub struct ResolvedMedia {
     pub title: String,
+    pub description: Option<String>,
     pub format_id: String,
     pub format_desc: String,
     pub yt_dlp_path: PathBuf,
@@ -195,6 +201,16 @@ pub fn resolve_media_to_download(
     config: &mut DwdrConfig,
     force: bool,
 ) -> Option<ResolvedMedia> {
+    resolve_media_to_download_ext(url, config, force, false)
+}
+
+/// Resolves format, destination directory, and media metadata for a URL with description display control.
+pub fn resolve_media_to_download_ext(
+    url: &str,
+    config: &mut DwdrConfig,
+    force: bool,
+    show_desc: bool,
+) -> Option<ResolvedMedia> {
     if !is_valid_url(url) {
         eprintln!(
             "{}",
@@ -245,12 +261,6 @@ pub fn resolve_media_to_download(
                     "Successfully fetched data for: {}",
                     sanitize_display(&info.title)
                 ));
-            }
-            if !ctx.quiet {
-                println!(
-                    "{}",
-                    format!("Extracted {} formats.", info.formats.len()).green()
-                );
             }
             (info, None)
         }
@@ -322,16 +332,6 @@ pub fn resolve_media_to_download(
                                 sanitize_display(&retry_info.title)
                             ));
                         }
-                        if !ctx.quiet {
-                            println!(
-                                "{}",
-                                format!(
-                                    "Extracted {} formats with session cookies.",
-                                    retry_info.formats.len()
-                                )
-                                .green()
-                            );
-                        }
                         (retry_info, config.cookies.clone())
                     }
                     Err(retry_e) => {
@@ -397,20 +397,20 @@ pub fn resolve_media_to_download(
         return None;
     }
 
+    if !ctx.quiet {
+        let term_w = UiContext::current_width();
+        let summary = render_media_summary(&info, show_desc, &ctx.theme, ctx.color_level, term_w);
+        println!("\n{}\n", summary);
+    }
+
     let (chosen_id, is_audio, format_desc) = if info.formats.len() == 1 {
         let single_fmt = &info.formats[0];
         let desc = single_fmt.summary();
-        println!(
-            "{}",
-            format!(
-                "INFO: Single available format detected: {}. Auto-starting download...",
-                desc
-            )
-            .green()
-        );
+        if !ctx.quiet {
+            println!("{}\n", format!("  Format: {}", desc).green());
+        }
         (single_fmt.format_id.clone(), single_fmt.is_audio(), desc)
     } else if config.default_quality == "always ask" {
-        println!("{}", "INFO: Manual selection requested...".cyan());
         if let Some(format_id) = select_format_ext(&info.formats, &config.default_quality) {
             let (is_aud, desc) =
                 if let Some(f) = info.formats.iter().find(|f| f.format_id == format_id) {
@@ -418,14 +418,9 @@ pub fn resolve_media_to_download(
                 } else {
                     (false, format_id.clone())
                 };
-            println!(
-                "{}",
-                format!(
-                    "SUCCESS: Selected format: {} (Format ID: {}). Download sequence will start here.",
-                    desc, format_id
-                )
-                .green()
-            );
+            if !ctx.quiet {
+                println!("{}\n", format!("  Format: {}", desc).green());
+            }
             (format_id, is_aud, desc)
         } else {
             println!("{}", "WARNING: Download cancelled by user.".yellow());
@@ -443,29 +438,19 @@ pub fn resolve_media_to_download(
         if is_fallback {
             if !ctx.quiet {
                 println!(
-                    "{}",
+                    "{}\n",
                     format!(
-                        "INFO: Requested quality ({}) not available. Smart Fallback selected nearest lower tier: {}. Auto-starting download...",
-                        config.default_quality, desc
+                        "  Format: {} (fallback from {})",
+                        desc, config.default_quality
                     )
                     .yellow()
                 );
             }
         } else if !ctx.quiet {
-            println!(
-                "{}",
-                format!(
-                    "INFO: Exact quality ({}) found: {}. Auto-starting download...",
-                    config.default_quality, desc
-                )
-                .green()
-            );
+            println!("{}\n", format!("  Format: {}", desc).green());
         }
         (format_id, is_aud, desc)
     } else {
-        if !ctx.quiet {
-            println!("{}", "INFO: Manual selection requested...".cyan());
-        }
         if let Some(format_id) = select_format_ext(&info.formats, &config.default_quality) {
             let (is_aud, desc) =
                 if let Some(f) = info.formats.iter().find(|f| f.format_id == format_id) {
@@ -473,14 +458,9 @@ pub fn resolve_media_to_download(
                 } else {
                     (false, format_id.clone())
                 };
-            println!(
-                "{}",
-                format!(
-                    "SUCCESS: Selected format: {} (Format ID: {}). Download sequence will start here.",
-                    desc, format_id
-                )
-                .green()
-            );
+            if !ctx.quiet {
+                println!("{}\n", format!("  Format: {}", desc).green());
+            }
             (format_id, is_aud, desc)
         } else {
             println!("{}", "WARNING: Download cancelled by user.".yellow());
@@ -645,6 +625,7 @@ pub fn resolve_media_to_download(
 
     Some(ResolvedMedia {
         title: info.title,
+        description: info.description,
         format_id,
         format_desc,
         yt_dlp_path,
@@ -657,22 +638,20 @@ pub fn resolve_media_to_download(
 
 /// Direct execution entry point for single-URL downloads via CLI arguments.
 pub fn process_url(url: &str, config: &mut DwdrConfig, force: bool) -> Result<(), String> {
-    let media = match resolve_media_to_download(url, config, force) {
+    process_url_ext(url, config, force, false)
+}
+
+/// Direct execution entry point for single-URL downloads with description display control.
+pub fn process_url_ext(
+    url: &str,
+    config: &mut DwdrConfig,
+    force: bool,
+    show_desc: bool,
+) -> Result<(), String> {
+    let media = match resolve_media_to_download_ext(url, config, force, show_desc) {
         Some(m) => m,
         None => return Err("Failed to resolve media".to_string()),
     };
-
-    let ctx = UiContext::get();
-    if !ctx.quiet {
-        println!(
-            "{}",
-            format!(
-                "INFO: Starting download for: \"{}\" [{}]",
-                media.title, media.format_desc
-            )
-            .cyan()
-        );
-    }
     let download_res = download_media_full(
         url,
         &media.format_id,
@@ -756,7 +735,7 @@ pub fn process_url(url: &str, config: &mut DwdrConfig, force: bool) -> Result<()
                     ctx.color_level,
                 );
                 print!("\r\x1b[2K");
-                println!("{}", card);
+                println!("\n{}", card);
             } else {
                 println!(
                     "{}",
@@ -816,8 +795,21 @@ fn read_line_fallback(prompt: &str) -> Option<String> {
 fn read_shell_input(prompt: &str) -> Option<String> {
     flush_notifications();
     set_in_interactive_prompt(true);
+    let ctx = UiContext::get();
+    let show_neon_frame =
+        io::stdin().is_terminal() && io::stdout().is_terminal() && !ctx.is_plain() && !ctx.quiet;
+    let rule = if show_neon_frame {
+        let w = UiContext::current_width().saturating_sub(2).max(1);
+        Some(render_neon_rule(w, &ctx.theme, ctx.color_level))
+    } else {
+        None
+    };
+
     let result = if io::stdin().is_terminal() {
-        match Text::new(prompt).prompt() {
+        if let Some(ref r) = rule {
+            println!("{}", r);
+        }
+        let res = match Text::new(prompt).prompt() {
             Ok(input) => Some(input),
             Err(inquire::InquireError::OperationCanceled) => {
                 // Esc key pressed: cancel current prompt line without quitting shell
@@ -832,7 +824,13 @@ fn read_shell_input(prompt: &str) -> Option<String> {
                 reset_terminal_state();
                 read_line_fallback(prompt)
             }
+        };
+        if res.is_some()
+            && let Some(ref r) = rule
+        {
+            println!("{}", r);
         }
+        res
     } else {
         read_line_fallback(prompt)
     };
@@ -891,35 +889,89 @@ pub fn start_repl(config: &mut DwdrConfig) {
     sync_queue_with_config(&queue_manager, config);
     set_global_queue(Arc::clone(&queue_manager));
 
+    let mut last_description: Option<(String, String)> = None;
+    let mut show_desc_default = false;
+
+    let repl_prompt = if io::stdin().is_terminal() {
+        "dwdr"
+    } else {
+        "dwdr >"
+    };
+
     loop {
-        match read_shell_input("dwdr >") {
+        match read_shell_input(repl_prompt) {
             Some(input) => {
                 let input = input.trim();
                 if input.is_empty() {
                     continue;
                 }
                 if input.eq_ignore_ascii_case("help") {
-                    println!("\n{}", "Available Commands:".bold());
-                    println!("  <URL>             - Download media stream (managed via queue)");
+                    let ctx = UiContext::get();
+                    let help_md = "\
+## Available Commands:
+
+- `<URL>` — Download media stream (`<URL> --show-desc` to expand description)
+- `desc` / `desc on` / `desc off` — Show last media description or toggle auto-display
+- `status [live]` — Live real-time progress monitor of active downloads
+- `list` — Session report of all downloads
+- `queue [live]` — Inspect pending queue
+- `active` — View currently active downloads snapshot
+- `wait` — Wait for all active and queued downloads to finish
+- `cancel` — Cancel all active downloads and clear queue
+- `config` / `settings` — Configure download path, quality, and limits
+- `cls` / `clear` — Clear terminal screen
+- `exit` / `quit` / `q` — Cancel tasks and exit shell";
                     println!(
-                        "  status [live]     - Live real-time progress monitor of active downloads"
+                        "\n{}\n",
+                        render_markdown(
+                            help_md,
+                            &ctx.theme,
+                            ctx.color_level,
+                            UiContext::current_width()
+                        )
                     );
+                    continue;
+                }
+                if input.eq_ignore_ascii_case("desc") {
+                    let ctx = UiContext::get();
+                    if let Some((ref title, ref desc)) = last_description {
+                        let term_w = UiContext::current_width();
+                        let header = render_section_header(
+                            title,
+                            Some("Description"),
+                            &ctx.theme,
+                            ctx.color_level,
+                            term_w,
+                        );
+                        let body = render_markdown(
+                            desc,
+                            &ctx.theme,
+                            ctx.color_level,
+                            term_w.saturating_sub(4).clamp(30, 88),
+                        );
+                        println!("\n{}\n\n{}\n", header, body);
+                    } else {
+                        println!(
+                            "\n{}\n",
+                            "INFO: No media description available yet. Fetch a URL first.".cyan()
+                        );
+                    }
+                    continue;
+                }
+                if input.eq_ignore_ascii_case("desc on") {
+                    show_desc_default = true;
                     println!(
-                        "  list              - Session report of all downloads (active, completed, queued)"
+                        "\n{}\n",
+                        "INFO: Full video descriptions will now be shown automatically.".cyan()
                     );
+                    continue;
+                }
+                if input.eq_ignore_ascii_case("desc off") {
+                    show_desc_default = false;
                     println!(
-                        "  queue [live]      - Inspect pending queue (use 'queue live' for real-time view)"
+                        "\n{}\n",
+                        "INFO: Video descriptions are now hidden by default.".cyan()
                     );
-                    println!("  active            - View currently active downloads snapshot");
-                    println!(
-                        "  wait              - Wait for all active and queued downloads to finish"
-                    );
-                    println!("  cancel            - Cancel all active downloads and clear queue");
-                    println!(
-                        "  config / settings - Configure download path, quality, and parallel limits"
-                    );
-                    println!("  cls / clear       - Clear terminal screen");
-                    println!("  exit / quit       - Cancel tasks and exit shell\n");
                     continue;
                 }
                 if input.eq_ignore_ascii_case("status")
@@ -957,24 +1009,124 @@ pub fn start_repl(config: &mut DwdrConfig) {
                     continue;
                 }
                 if input.eq_ignore_ascii_case("wait") {
-                    println!(
-                        "{}",
-                        "INFO: Waiting for all queued and active downloads to complete...".cyan()
-                    );
-                    QueueManager::join_workers(&queue_manager);
-                    println!("{}", "SUCCESS: All downloads completed.".green());
+                    let ctx = UiContext::get();
+                    let mut detached = false;
+                    let mut entered_raw = false;
+                    if io::stdout().is_terminal() && io::stdin().is_terminal() && ctx.animations {
+                        struct WaitRawGuard;
+                        impl Drop for WaitRawGuard {
+                            fn drop(&mut self) {
+                                let _ = crossterm::terminal::disable_raw_mode();
+                                set_in_interactive_prompt(false);
+                                flush_notifications();
+                            }
+                        }
+                        flush_notifications();
+                        set_in_interactive_prompt(true);
+                        if crossterm::terminal::enable_raw_mode().is_ok() {
+                            entered_raw = true;
+                            let _guard = WaitRawGuard;
+                            for _ in 0..64 {
+                                if let Ok(true) = crossterm::event::poll(Duration::from_millis(0)) {
+                                    let _ = crossterm::event::read();
+                                } else {
+                                    break;
+                                }
+                            }
+                            let mut tick: u64 = 0;
+                            while queue_manager
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .is_active()
+                            {
+                                let term_w = UiContext::current_width().saturating_sub(2).max(20);
+                                let label = render_shimmer_text(
+                                    "Waiting for downloads...",
+                                    tick,
+                                    ctx.color_level,
+                                );
+                                let sweep_w = term_w.saturating_sub(45).clamp(8, 24);
+                                let sweep =
+                                    render_sweep_bar(sweep_w, tick, &ctx.theme, ctx.color_level);
+                                let line = format!("  {} {} (Esc/q to detach)", label, sweep);
+                                print!("\r\x1b[2K{}", truncate_display(&line, term_w));
+                                let _ = io::stdout().flush();
+                                tick = tick.wrapping_add(1);
+                                match crossterm::event::poll(Duration::from_millis(80)) {
+                                    Ok(true) => {
+                                        if let Ok(Event::Key(KeyEvent {
+                                            code,
+                                            modifiers,
+                                            kind,
+                                            ..
+                                        })) = crossterm::event::read()
+                                            && kind != KeyEventKind::Release
+                                        {
+                                            match code {
+                                                KeyCode::Esc
+                                                | KeyCode::Char('q')
+                                                | KeyCode::Char('Q') => {
+                                                    detached = true;
+                                                    break;
+                                                }
+                                                KeyCode::Char('c')
+                                                    if modifiers
+                                                        .contains(KeyModifiers::CONTROL) =>
+                                                {
+                                                    detached = true;
+                                                    break;
+                                                }
+                                                _ => {}
+                                            }
+                                        }
+                                    }
+                                    Ok(false) => {}
+                                    Err(_) => std::thread::sleep(Duration::from_millis(80)),
+                                }
+                            }
+                            print!("\r\x1b[2K");
+                            let _ = io::stdout().flush();
+                        } else {
+                            set_in_interactive_prompt(false);
+                            flush_notifications();
+                        }
+                    }
+                    if !entered_raw {
+                        println!(
+                            "{}",
+                            "INFO: Waiting for all queued and active downloads to complete..."
+                                .cyan()
+                        );
+                    }
+                    if detached {
+                        println!(
+                            "{}",
+                            "INFO: Detached from wait. Downloads continue in background.".cyan()
+                        );
+                    } else {
+                        QueueManager::join_workers(&queue_manager);
+                        println!("{}", "SUCCESS: All downloads completed.".green());
+                    }
                     continue;
                 }
                 if input.eq_ignore_ascii_case("cancel") {
-                    QueueManager::cancel_and_join(&queue_manager);
-                    println!(
-                        "{}",
-                        "INFO: Cancelled all active downloads and cleared queue.".yellow()
-                    );
-                    println!(
-                        "{}",
-                        "Tip: Enter a new media URL to begin downloading or 'status' to verify idle state.".cyan()
-                    );
+                    let (active_cancelled, queued_cancelled) =
+                        QueueManager::cancel_and_join_with_counts(&queue_manager);
+                    if active_cancelled == 0 && queued_cancelled == 0 {
+                        println!(
+                            "\n{}\n",
+                            "INFO: No active downloads or queued tasks to cancel.".cyan()
+                        );
+                    } else {
+                        println!(
+                            "\n{}\n",
+                            format!(
+                                "INFO: Cancelled {} active download(s) and cleared {} queued task(s).",
+                                active_cancelled, queued_cancelled
+                            )
+                            .yellow()
+                        );
+                    }
                     continue;
                 }
                 if input.eq_ignore_ascii_case("config") || input.eq_ignore_ascii_case("settings") {
@@ -1018,11 +1170,30 @@ pub fn start_repl(config: &mut DwdrConfig) {
                     continue;
                 }
                 if input.eq_ignore_ascii_case("cls") || input.eq_ignore_ascii_case("clear") {
-                    print!("{}[2J{}[1;1H", 27 as char, 27 as char);
+                    let ctx = UiContext::get();
+                    if io::stdout().is_terminal() {
+                        let _ = crossterm::execute!(
+                            io::stdout(),
+                            crossterm::terminal::Clear(crossterm::terminal::ClearType::All),
+                            crossterm::terminal::Clear(crossterm::terminal::ClearType::Purge),
+                            crossterm::cursor::MoveTo(0, 0)
+                        );
+                        if !ctx.quiet {
+                            let banner = render_banner(&ctx.theme, ctx.color_level, false);
+                            if !banner.is_empty() {
+                                println!("{}", banner);
+                            }
+                        }
+                    } else {
+                        print!("{}[2J{}[1;1H", 27 as char, 27 as char);
+                    }
                     let _ = io::stdout().flush();
                     continue;
                 }
-                if input.eq_ignore_ascii_case("exit") || input.eq_ignore_ascii_case("quit") {
+                if input.eq_ignore_ascii_case("exit")
+                    || input.eq_ignore_ascii_case("quit")
+                    || input.eq_ignore_ascii_case("q")
+                {
                     if queue_manager
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
@@ -1052,8 +1223,15 @@ pub fn start_repl(config: &mut DwdrConfig) {
                     break;
                 }
 
+                let (clean_input, inline_show_desc) =
+                    if let Some(rest) = input.strip_suffix(" --show-desc") {
+                        (rest.trim(), true)
+                    } else {
+                        (input, false)
+                    };
+
                 // Distinguish unknown shell commands from media URLs to guide users to 'help' rather than reporting "Invalid URL".
-                if !is_valid_url(input) {
+                if !is_valid_url(clean_input) {
                     println!(
                         "{}",
                         format!(
@@ -1066,10 +1244,16 @@ pub fn start_repl(config: &mut DwdrConfig) {
                     continue;
                 }
 
-                if let Some(media) = resolve_media_to_download(input, config, false) {
+                if let Some(media) = resolve_media_to_download_ext(
+                    clean_input,
+                    config,
+                    false,
+                    show_desc_default || inline_show_desc,
+                ) {
+                    last_description = media.description.map(|desc| (media.title.clone(), desc));
                     let result = QueueManager::enqueue_ext(
                         &queue_manager,
-                        input.to_string(),
+                        clean_input.to_string(),
                         media.title.clone(),
                         media.format_id,
                         config.download_path.clone(),
@@ -1082,20 +1266,34 @@ pub fn start_repl(config: &mut DwdrConfig) {
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .max_parallel;
+                    let is_first_active = matches!(
+                        result,
+                        EnqueueResult::Started {
+                            active_count: 1,
+                            ..
+                        }
+                    );
+                    let will_auto_watch = config.auto_watch
+                        && is_first_active
+                        && io::stdin().is_terminal()
+                        && io::stdout().is_terminal();
+
                     match result {
                         EnqueueResult::Started {
                             active_count,
                             queued_count,
                             ..
                         } => {
-                            println!(
-                                "{}",
-                                format!(
-                                    "INFO: Download started for: \"{}\" [{}] [Active: {}/{}, Queued: {}] (Type 'status' for real-time progress)",
-                                    media.title, media.format_desc, active_count, max_p, queued_count
-                                )
-                                .green()
-                            );
+                            if !will_auto_watch {
+                                println!(
+                                    "{}",
+                                    format!(
+                                        "INFO: Download started for: \"{}\" [{}] [Active: {}/{}, Queued: {}] (Type 'status' for real-time progress)",
+                                        media.title, media.format_desc, active_count, max_p, queued_count
+                                    )
+                                    .green()
+                                );
+                            }
                         }
                         EnqueueResult::Queued {
                             position,
@@ -1114,19 +1312,7 @@ pub fn start_repl(config: &mut DwdrConfig) {
                         }
                     }
 
-                    let is_first_active = matches!(
-                        result,
-                        EnqueueResult::Started {
-                            active_count: 1,
-                            ..
-                        }
-                    );
-
-                    if config.auto_watch
-                        && is_first_active
-                        && io::stdin().is_terminal()
-                        && io::stdout().is_terminal()
-                    {
+                    if will_auto_watch {
                         QueueManager::print_status_live(&queue_manager);
                     }
                 }

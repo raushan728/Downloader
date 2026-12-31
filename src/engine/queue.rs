@@ -15,13 +15,15 @@ use fs2::FileExt;
 
 use crate::config::manager::ConfigManager;
 use crate::engine::downloader::{
-    download_media_background_full, get_terminal_width, is_auth_or_bot_error,
-    is_direct_download_active, is_rate_limit_error, render_progress_bar_with_width,
-    sanitize_media_title,
+    download_media_background_full, is_auth_or_bot_error, is_direct_download_active,
+    is_rate_limit_error, sanitize_media_title,
 };
 use crate::engine::updater::check_core_engines_update;
 #[cfg(not(test))]
 use crate::ui::UiContext;
+#[cfg(not(test))]
+use crate::ui::markdown::render_section_header;
+use crate::ui::markdown::style_neon_accent;
 use crate::ui::progress::{
     DownloadPhase, ProgressState, format_bytes, format_eta, format_speed, render_foreground_frame,
 };
@@ -104,6 +106,45 @@ impl Default for TaskProgress {
             speed_str: "Unknown".to_string(),
             eta_str: "--:--".to_string(),
         }
+    }
+}
+
+fn format_task_badge(id: usize, theme: &ThemeMode, color: ColorLevel) -> String {
+    match theme {
+        ThemeMode::Unicode => format!("{} [{}]", style_neon_accent("•", color), id),
+        ThemeMode::Ascii => format!("[{}]", id),
+    }
+}
+
+fn format_task_badge_ctx(id: usize) -> String {
+    #[cfg(not(test))]
+    {
+        let ctx = UiContext::get();
+        format_task_badge(id, &ctx.theme, ctx.color_level)
+    }
+    #[cfg(test)]
+    {
+        format_task_badge(id, &ThemeMode::Ascii, ColorLevel::None)
+    }
+}
+
+fn format_queue_heading(title: &str, subtitle: Option<&str>) -> String {
+    #[cfg(not(test))]
+    {
+        let ctx = UiContext::get();
+        if ctx.theme == ThemeMode::Unicode && ctx.color_level != ColorLevel::None {
+            return render_section_header(
+                title,
+                subtitle,
+                &ctx.theme,
+                ctx.color_level,
+                UiContext::current_width(),
+            );
+        }
+    }
+    match subtitle {
+        Some(sub) => format!("=== {} ({}) ===", title, sub).bold().to_string(),
+        None => format!("=== {} ===", title).bold().to_string(),
     }
 }
 
@@ -937,7 +978,7 @@ impl QueueManager {
     }
 
     /// Cancels queued and active tasks, terminates child process trees, and purges partial files.
-    pub fn cancel_all(&mut self) {
+    pub fn cancel_all(&mut self) -> (usize, usize) {
         self.cancelled.store(true, Ordering::SeqCst);
         self.queue.clear();
 
@@ -947,39 +988,56 @@ impl QueueManager {
         }
         self.active_pids.clear();
 
+        let mut active_cancelled = 0usize;
+        let mut queued_cancelled = 0usize;
         for task in &self.tasks {
             let mut t = match task.lock() {
                 Ok(guard) => guard,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            if matches!(
-                t.status,
-                TaskStatus::Queued | TaskStatus::Downloading | TaskStatus::Finalizing
-            ) {
-                t.status = TaskStatus::Cancelled;
-                let temp_dir =
-                    std::path::Path::new(&t.download_dir).join(format!(".dwdr_{}", t.id));
-                let _ = std::fs::remove_dir_all(&temp_dir);
+            match t.status {
+                TaskStatus::Downloading | TaskStatus::Finalizing => {
+                    active_cancelled += 1;
+                    t.status = TaskStatus::Cancelled;
+                    let temp_dir =
+                        std::path::Path::new(&t.download_dir).join(format!(".dwdr_{}", t.id));
+                    let _ = std::fs::remove_dir_all(&temp_dir);
+                }
+                TaskStatus::Queued => {
+                    queued_cancelled += 1;
+                    t.status = TaskStatus::Cancelled;
+                    let temp_dir =
+                        std::path::Path::new(&t.download_dir).join(format!(".dwdr_{}", t.id));
+                    let _ = std::fs::remove_dir_all(&temp_dir);
+                }
+                _ => {}
             }
         }
 
         self.active_count = 0;
         clear_active_download();
+        (active_cancelled, queued_cancelled)
     }
 
     /// Cancels queued and active tasks, terminates child process trees, and waits for all worker threads to cleanly exit.
     pub fn cancel_and_join(manager_arc: &Arc<Mutex<Self>>) {
-        let handles = {
+        let _ = Self::cancel_and_join_with_counts(manager_arc);
+    }
+
+    /// Cancels queued and active tasks, returning `(active_cancelled, queued_cancelled)`.
+    pub fn cancel_and_join_with_counts(manager_arc: &Arc<Mutex<Self>>) -> (usize, usize) {
+        let (counts, handles) = {
             let mut mgr = match manager_arc.lock() {
                 Ok(guard) => guard,
                 Err(poisoned) => poisoned.into_inner(),
             };
-            mgr.cancel_all();
-            std::mem::take(&mut mgr.worker_handles)
+            let counts = mgr.cancel_all();
+            (counts, std::mem::take(&mut mgr.worker_handles))
         };
         for handle in handles {
             let _ = handle.join();
         }
+        counts
     }
 
     /// Waits for all currently running worker threads to finish.
@@ -1052,47 +1110,34 @@ impl QueueManager {
 
         println!(
             "\n{}",
-            format!(
-                "=== Active Downloads ({}/{}) ===",
-                active_tasks.len(),
-                max_parallel
+            format_queue_heading(
+                &format!("Active Downloads ({}/{})", active_tasks.len(), max_parallel),
+                None
             )
-            .bold()
         );
 
         if active_tasks.is_empty() {
             println!("  (None)");
         } else {
-            for (id, title, format_desc, status, prog) in &active_tasks {
-                let available_bar_width = get_terminal_width().saturating_sub(7);
-                let bar = render_progress_bar_with_width(
-                    prog.percent,
-                    &prog.downloaded_str,
-                    &prog.total_str,
-                    &prog.speed_str,
-                    &prog.eta_str,
-                    available_bar_width,
-                );
-                let bar_clean = bar.trim_start_matches('\r').trim_end();
+            for (id, title, format_desc, status, _prog) in &active_tasks {
                 let status_str = if *status == TaskStatus::Finalizing {
-                    " [Finalizing media...]".yellow()
+                    "[Finalizing media...]".yellow()
                 } else {
-                    "".normal()
+                    "[Downloading]".green()
                 };
                 println!(
-                    "  [#{}] \"{}\" [{}] {}",
-                    id,
+                    "  {} {} [{}] {}",
+                    format_task_badge_ctx(*id),
                     sanitize_display(title),
                     sanitize_display(format_desc),
                     status_str
                 );
-                println!("       {}", bar_clean);
             }
         }
 
         println!(
             "\n{}",
-            format!("=== Queued Downloads ({}) ===", queued_tasks.len()).bold()
+            format_queue_heading(&format!("Queued Downloads ({})", queued_tasks.len()), None)
         );
 
         if queued_tasks.is_empty() {
@@ -1100,8 +1145,8 @@ impl QueueManager {
         } else {
             for (i, (id, title, format_desc, _, _)) in queued_tasks.iter().enumerate() {
                 println!(
-                    "  [#{}] (Position: {}) \"{}\" [{}]",
-                    id,
+                    "  {} (Position: {}) {} [{}]",
+                    format_task_badge_ctx(*id),
                     i + 1,
                     sanitize_display(title),
                     sanitize_display(format_desc)
@@ -1112,14 +1157,12 @@ impl QueueManager {
         if !failed_tasks.is_empty() {
             println!(
                 "\n{}",
-                format!("=== Failed Downloads ({}) ===", failed_tasks.len())
-                    .red()
-                    .bold()
+                format_queue_heading(&format!("Failed Downloads ({})", failed_tasks.len()), None)
             );
             for (id, title, format_desc, err) in &failed_tasks {
                 println!(
-                    "  [#{}] \"{}\" [{}]\n       Error: {}",
-                    id,
+                    "  {} {} [{}]\n       Error: {}",
+                    format_task_badge_ctx(*id),
                     sanitize_display(title),
                     sanitize_display(format_desc),
                     sanitize_display(err)
@@ -1130,14 +1173,15 @@ impl QueueManager {
         if !completed_tasks.is_empty() {
             println!(
                 "\n{}",
-                format!("=== Completed Downloads ({}) ===", completed_tasks.len())
-                    .green()
-                    .bold()
+                format_queue_heading(
+                    &format!("Completed Downloads ({})", completed_tasks.len()),
+                    None
+                )
             );
             for (id, title, format_desc) in &completed_tasks {
                 println!(
-                    "  [#{}] \"{}\" [{}]",
-                    id,
+                    "  {} {} [{}]",
+                    format_task_badge_ctx(*id),
                     sanitize_display(title),
                     sanitize_display(format_desc)
                 );
@@ -1187,8 +1231,8 @@ impl QueueManager {
                 String::new()
             };
 
-            let prefix = format!("  [#{}] \"", task.id);
-            let suffix = format!("\"{}{}", desc_tag, status_str);
+            let prefix = format!("  {} ", format_task_badge(task.id, theme, color));
+            let suffix = format!("{}{}", desc_tag, status_str);
             let fixed_w = visible_width(&prefix) + visible_width(&suffix);
             let max_title_w = safe_width.saturating_sub(fixed_w);
             let title_line = if max_title_w >= 5 {
@@ -1281,10 +1325,15 @@ impl QueueManager {
                 return;
             }
 
-            println!(
-                "\n{}",
-                "=== Real-Time Download Status (Press 'q' or Enter to exit live view) ===".bold()
+            let init_ctx = UiContext::get();
+            let live_header = render_section_header(
+                "Live Downloads",
+                Some("Press 'q' or Enter to detach"),
+                &init_ctx.theme,
+                init_ctx.color_level,
+                UiContext::current_width(),
             );
+            println!("\n{}\n", live_header);
 
             let mut lines_printed: u16 = 0;
             let mut prev_frame = String::new();
@@ -1405,7 +1454,7 @@ impl QueueManager {
                             eprintln!(
                                 "{}",
                                 format!(
-                                    "\nERROR: Download failed for [#{}] \"{}\" [{}]: {}\n",
+                                    "\nERROR: Download failed for [{}] {} [{}]: {}\n",
                                     id,
                                     sanitize_display(title),
                                     sanitize_display(desc),
@@ -1442,9 +1491,17 @@ impl QueueManager {
                 let term_w = UiContext::current_width();
                 let safe_w = term_w.saturating_sub(2);
                 if term_w != last_term_w && last_term_w > 0 && lines_printed > 0 {
+                    let wrapped_rows: u16 = if term_w < last_term_w && !prev_frame.is_empty() {
+                        prev_frame
+                            .split('\n')
+                            .map(|l| visible_width(l).max(1).div_ceil(term_w.max(1)) as u16)
+                            .sum()
+                    } else {
+                        lines_printed
+                    };
                     let _ = crossterm::execute!(
                         io::stdout(),
-                        crossterm::cursor::MoveUp(lines_printed),
+                        crossterm::cursor::MoveUp(wrapped_rows.max(lines_printed)),
                         crossterm::cursor::MoveToColumn(0),
                         crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
                     );
@@ -1454,19 +1511,11 @@ impl QueueManager {
                 }
                 last_term_w = term_w;
 
-                let any_finalizing = active_tasks
-                    .iter()
-                    .any(|t| t.status == TaskStatus::Finalizing);
-                let throttle_interval = if any_finalizing {
-                    Duration::from_millis(TICK_MS)
-                } else {
-                    Duration::from_millis(500)
-                };
+                let throttle_interval = Duration::from_secs(1);
 
                 let should_render =
                     force_render || last_render.is_none_or(|t| t.elapsed() >= throttle_interval);
                 if !should_render {
-                    tick = tick.wrapping_add(1);
                     continue;
                 }
                 last_render = Some(Instant::now());
@@ -1494,6 +1543,7 @@ impl QueueManager {
                 } else {
                     "  [q] Detach to prompt | [c] Cancel tasks"
                 };
+                status_lines.push(String::new());
                 status_lines.push(truncate_display(prompt_raw, safe_w));
 
                 let current_frame = status_lines.join("\n");
@@ -1585,13 +1635,16 @@ impl QueueManager {
             return;
         }
 
-        println!("\n{}", "=== Download History & Session Report ===".bold());
+        println!(
+            "\n{}",
+            format_queue_heading("Download History & Session Report", None)
+        );
         for (id, title, format_desc, dir, status, prog, final_filepath) in &tasks_snapshot {
             match status {
                 TaskStatus::Downloading => {
                     println!(
-                        "  [#{}] \"{}\" [{}] - {} ({:.1}%)",
-                        id,
+                        "  {} {} [{}] - {} ({:.1}%)",
+                        format_task_badge_ctx(*id),
                         sanitize_display(title),
                         sanitize_display(format_desc),
                         "DOWNLOADING".cyan().bold(),
@@ -1604,8 +1657,8 @@ impl QueueManager {
                 }
                 TaskStatus::Finalizing => {
                     println!(
-                        "  [#{}] \"{}\" [{}] - {}",
-                        id,
+                        "  {} {} [{}] - {}",
+                        format_task_badge_ctx(*id),
                         sanitize_display(title),
                         sanitize_display(format_desc),
                         "FINALIZING MEDIA".yellow().bold()
@@ -1613,8 +1666,8 @@ impl QueueManager {
                 }
                 TaskStatus::Queued => {
                     println!(
-                        "  [#{}] \"{}\" [{}] - {}",
-                        id,
+                        "  {} {} [{}] - {}",
+                        format_task_badge_ctx(*id),
                         sanitize_display(title),
                         sanitize_display(format_desc),
                         "QUEUED".blue()
@@ -1626,8 +1679,8 @@ impl QueueManager {
                         .or_else(|| find_completed_file(dir, title));
                     if let Some(path) = resolved_path {
                         println!(
-                            "  [#{}] \"{}\" [{}] - {} -> {}",
-                            id,
+                            "  {} {} [{}] - {} -> {}",
+                            format_task_badge_ctx(*id),
                             sanitize_display(title),
                             sanitize_display(format_desc),
                             "COMPLETED".green().bold(),
@@ -1635,8 +1688,8 @@ impl QueueManager {
                         );
                     } else {
                         println!(
-                            "  [#{}] \"{}\" [{}] - {} -> {} (file not found)",
-                            id,
+                            "  {} {} [{}] - {} -> {} (file not found)",
+                            format_task_badge_ctx(*id),
                             sanitize_display(title),
                             sanitize_display(format_desc),
                             "COMPLETED".yellow().bold(),
@@ -1650,8 +1703,8 @@ impl QueueManager {
                 }
                 TaskStatus::Failed(err) => {
                     println!(
-                        "  [#{}] \"{}\" [{}] - {} ({})",
-                        id,
+                        "  {} {} [{}] - {} ({})",
+                        format_task_badge_ctx(*id),
                         sanitize_display(title),
                         sanitize_display(format_desc),
                         "FAILED".red().bold(),
@@ -1660,8 +1713,8 @@ impl QueueManager {
                 }
                 TaskStatus::Cancelled => {
                     println!(
-                        "  [#{}] \"{}\" [{}] - {}",
-                        id,
+                        "  {} {} [{}] - {}",
+                        format_task_badge_ctx(*id),
                         sanitize_display(title),
                         sanitize_display(format_desc),
                         "CANCELLED".yellow()
@@ -1702,13 +1755,15 @@ impl QueueManager {
 
         println!(
             "\n{}",
-            format!(
-                "=== Download Queue (Active Slots: {}/{}, Queued in Line: {}) ===",
-                active_count,
-                max_parallel,
-                queued_tasks.len()
+            format_queue_heading(
+                &format!(
+                    "Download Queue (Active Slots: {}/{}, Queued in Line: {})",
+                    active_count,
+                    max_parallel,
+                    queued_tasks.len()
+                ),
+                None
             )
-            .bold()
         );
 
         if queued_tasks.is_empty() {
@@ -1720,8 +1775,8 @@ impl QueueManager {
         } else {
             for (i, (id, title, format_desc, _)) in queued_tasks.iter().enumerate() {
                 println!(
-                    "  [#{}] Position #{}: \"{}\" [{}]",
-                    id,
+                    "  {} Position {}: {} [{}]",
+                    format_task_badge_ctx(*id),
                     i + 1,
                     sanitize_display(title),
                     sanitize_display(format_desc)
@@ -1768,9 +1823,11 @@ impl QueueManager {
             }
 
             println!(
-                "\n{}",
-                "=== Real-Time Download Queue Monitor (Press 'q' or Enter to exit live view) ==="
-                    .bold()
+                "\n{}\n",
+                format_queue_heading(
+                    "Real-Time Download Queue Monitor",
+                    Some("Press 'q' or Enter to exit live view")
+                )
             );
 
             let mut lines_printed: u16 = 0;
@@ -1861,8 +1918,8 @@ impl QueueManager {
                             " [Downloading]".green()
                         };
                         frame_lines.push(format!(
-                            "    [#{}] \"{}\" [{}] {}",
-                            id,
+                            "    {} {} [{}] {}",
+                            format_task_badge_ctx(*id),
                             sanitize_display(title),
                             sanitize_display(format_desc),
                             status_tag
@@ -1874,8 +1931,8 @@ impl QueueManager {
                     frame_lines.push(format!("  {}", "Pending Queue:".blue()));
                     for (i, (id, title, format_desc, _)) in queued_tasks.iter().enumerate() {
                         frame_lines.push(format!(
-                            "    [#{}] Position #{}: \"{}\" [{}]",
-                            id,
+                            "    {} Position {}: {} [{}]",
+                            format_task_badge_ctx(*id),
                             i + 1,
                             sanitize_display(title),
                             sanitize_display(format_desc)
@@ -2537,9 +2594,9 @@ mod tests {
         let lines = QueueManager::render_live_status_lines(&active_tasks, 3, 4, 80);
         assert_eq!(lines.len(), 5);
         assert_eq!(lines[0], "Active Downloads: 2/3 | Queued in line: 4");
-        assert!(lines[1].contains("[#1] \"Normal Title Video\" [1080p (mp4)]"));
+        assert!(lines[1].contains("[1] Normal Title Video [1080p (mp4)]"));
         assert!(lines[2].contains("50.0%"));
-        assert!(lines[3].contains("[#2] \"Finalizing Title Video\" [720p]"));
+        assert!(lines[3].contains("[2] Finalizing Title Video [720p]"));
         assert!(lines[3].contains("Finalizing media..."));
     }
 
@@ -2666,9 +2723,9 @@ mod tests {
 
         assert_eq!(lines.len(), 5);
         assert!(lines[0].contains("Active Downloads: 2/2 | Queued in line: 3 | Total Speed:"));
-        assert!(lines[1].contains("[#1] \"Download One\" [1080p]"));
+        assert!(lines[1].contains("[1] Download One [1080p]"));
         assert!(lines[2].contains("65.0%"));
-        assert!(lines[3].contains("[#2] \"Download Two\" [Audio] [Finalizing media...]"));
+        assert!(lines[3].contains("[2] Download Two [Audio] [Finalizing media...]"));
         assert!(lines[4].contains("Finalizing"));
     }
 

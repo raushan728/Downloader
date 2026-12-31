@@ -19,6 +19,18 @@ use crate::ui::UiContext;
 use crate::ui::format_table::{
     build_format_table_options, find_recommended_index, format_table_header,
 };
+use crate::ui::text::{truncate_display, visible_width};
+use crate::ui::theme::{ColorLevel, ThemeMode};
+
+struct PromptRawGuard;
+
+impl Drop for PromptRawGuard {
+    fn drop(&mut self) {
+        let mut out = stdout();
+        let _ = execute!(out, ResetColor, cursor::Show);
+        let _ = terminal::disable_raw_mode();
+    }
+}
 
 /// Interactive raw-mode terminal selector with clamped index navigation.
 pub struct Select<T: Display> {
@@ -56,64 +68,116 @@ impl<T: Display> Select<T> {
         let mut selected = self.initial_index.min(count.saturating_sub(1));
         let mut stdout = stdout();
 
+        let ctx = UiContext::get();
+        let accent_color = match ctx.color_level {
+            ColorLevel::TrueColor => Some(Color::Rgb {
+                r: 0,
+                g: 229,
+                b: 255,
+            }),
+            ColorLevel::Ansi256 | ColorLevel::Ansi16 => Some(Color::Cyan),
+            ColorLevel::None => None,
+        };
+        let prefix = match ctx.theme {
+            ThemeMode::Unicode => "▌ ",
+            ThemeMode::Ascii => "? ",
+        };
+        let (term_width_u16, term_height_u16) = terminal::size().unwrap_or((80, 24));
+        let mut term_width = (term_width_u16 as usize).max(1);
+        let term_height = term_height_u16 as usize;
+        let compute_header_lines = |w: usize| -> u16 {
+            self.message
+                .split('\n')
+                .enumerate()
+                .map(|(idx, line)| {
+                    let lw = visible_width(line) + if idx == 0 { 2 } else { 0 };
+                    lw.max(1).div_ceil(w.max(1)) as u16
+                })
+                .sum()
+        };
+        let mut header_lines: u16 = compute_header_lines(term_width);
+
         terminal::enable_raw_mode().map_err(|_| ())?;
+        let _raw_guard = PromptRawGuard;
         let _ = execute!(stdout, cursor::Hide);
 
-        let _ = execute!(
-            stdout,
-            SetForegroundColor(Color::Cyan),
-            Print("? "),
-            Print(&self.message),
-            Print("\r\n"),
-            ResetColor
-        );
+        if let Some(c) = accent_color {
+            let _ = execute!(
+                stdout,
+                SetForegroundColor(c),
+                Print(prefix),
+                Print(&self.message),
+                Print("\r\n"),
+                ResetColor
+            );
+        } else {
+            let _ = execute!(stdout, Print(prefix), Print(&self.message), Print("\r\n"));
+        }
 
-        let term_height = terminal::size().map(|(_, h)| h as usize).unwrap_or(24);
         let page_size = term_height.saturating_sub(4).clamp(3, 10);
         let window_size = std::cmp::min(count, page_size);
 
-        let render =
-            |stdout: &mut std::io::Stdout, selected: usize, first: bool| -> Result<(), ()> {
-                if !first {
-                    let _ = execute!(stdout, cursor::MoveUp(window_size as u16));
-                }
+        let render = |stdout: &mut std::io::Stdout,
+                      selected: usize,
+                      first: bool,
+                      cur_w: usize|
+         -> Result<(), ()> {
+            if !first {
+                let _ = execute!(stdout, cursor::MoveUp(window_size as u16));
+            }
 
-                let half = window_size / 2;
-                let start = if selected <= half {
-                    0
-                } else if selected + (window_size - half) >= count {
-                    count.saturating_sub(window_size)
-                } else {
-                    selected.saturating_sub(half)
-                };
-                let end = std::cmp::min(start + window_size, count);
+            let half = window_size / 2;
+            let start = if selected <= half {
+                0
+            } else if selected + (window_size - half) >= count {
+                count.saturating_sub(window_size)
+            } else {
+                selected.saturating_sub(half)
+            };
+            let end = std::cmp::min(start + window_size, count);
+            let max_opt_w = cur_w.saturating_sub(4).max(1);
 
-                for (idx, opt) in self.options[start..end].iter().enumerate() {
-                    let i = start + idx;
-                    let _ = execute!(stdout, Clear(ClearType::CurrentLine));
-                    if i == selected {
+            for (idx, opt) in self.options[start..end].iter().enumerate() {
+                let i = start + idx;
+                let opt_str = opt.to_string();
+                let opt_display = truncate_display(&opt_str, max_opt_w);
+                let _ = execute!(stdout, Clear(ClearType::CurrentLine));
+                if i == selected {
+                    if let Some(c) = accent_color {
                         let _ = execute!(
                             stdout,
-                            SetForegroundColor(Color::Cyan),
-                            Print(format!(" > {}\r\n", opt)),
+                            SetForegroundColor(c),
+                            Print(format!(" > {}\r\n", opt_display)),
                             ResetColor
                         );
                     } else {
-                        let _ = execute!(stdout, Print(format!("   {}\r\n", opt)));
+                        let _ = execute!(stdout, Print(format!(" > {}\r\n", opt_display)));
                     }
+                } else {
+                    let _ = execute!(stdout, Print(format!("   {}\r\n", opt_display)));
                 }
-                stdout.flush().map_err(|_| ())?;
-                Ok(())
-            };
+            }
+            stdout.flush().map_err(|_| ())?;
+            Ok(())
+        };
 
-        if render(&mut stdout, selected, true).is_err() {
-            let _ = terminal::disable_raw_mode();
-            let _ = execute!(stdout, cursor::Show);
+        if render(&mut stdout, selected, true, term_width).is_err() {
+            let _ = execute!(
+                stdout,
+                cursor::MoveUp(header_lines),
+                cursor::MoveToColumn(0),
+                Clear(ClearType::FromCursorDown)
+            );
             return Err(());
         }
 
         let selection_result = loop {
             match event::read() {
+                Ok(Event::Resize(new_w, _)) => {
+                    term_width = (new_w as usize).max(1);
+                    header_lines = compute_header_lines(term_width);
+                    let _ = render(&mut stdout, selected, false, term_width);
+                }
                 Ok(Event::Key(KeyEvent {
                     code,
                     modifiers,
@@ -128,25 +192,25 @@ impl<T: Display> Select<T> {
                         KeyCode::Up | KeyCode::Char('k') => {
                             if selected > 0 {
                                 selected -= 1;
-                                let _ = render(&mut stdout, selected, false);
+                                let _ = render(&mut stdout, selected, false, term_width);
                             }
                         }
                         KeyCode::Down | KeyCode::Char('j') => {
                             if selected + 1 < count {
                                 selected += 1;
-                                let _ = render(&mut stdout, selected, false);
+                                let _ = render(&mut stdout, selected, false, term_width);
                             }
                         }
                         KeyCode::Home => {
                             if selected != 0 {
                                 selected = 0;
-                                let _ = render(&mut stdout, selected, false);
+                                let _ = render(&mut stdout, selected, false, term_width);
                             }
                         }
                         KeyCode::End => {
                             if selected != count - 1 {
                                 selected = count - 1;
-                                let _ = render(&mut stdout, selected, false);
+                                let _ = render(&mut stdout, selected, false, term_width);
                             }
                         }
                         KeyCode::Enter => {
@@ -168,14 +232,13 @@ impl<T: Display> Select<T> {
             }
         };
 
-        let _ = execute!(stdout, cursor::MoveUp(window_size as u16));
-        for _ in 0..window_size {
-            let _ = execute!(stdout, Clear(ClearType::CurrentLine), cursor::MoveDown(1));
-        }
-        let _ = execute!(stdout, cursor::MoveUp(window_size as u16));
-
-        let _ = execute!(stdout, cursor::Show);
-        let _ = terminal::disable_raw_mode();
+        let total_lines = window_size as u16 + header_lines;
+        let _ = execute!(
+            stdout,
+            cursor::MoveUp(total_lines),
+            cursor::MoveToColumn(0),
+            Clear(ClearType::FromCursorDown)
+        );
 
         selection_result
     }
@@ -210,31 +273,39 @@ pub fn select_format_ext(formats: &[MediaFormat], default_quality: &str) -> Opti
     }
 
     let ctx = UiContext::get();
-    let options = build_format_table_options(
+    let mut options = build_format_table_options(
         formats,
         default_quality,
         ctx.term_width,
         &ctx.theme,
         ctx.color_level,
     );
+    let cancel_label = match ctx.color_level {
+        ColorLevel::None => "Cancel".to_string(),
+        _ => "Cancel".red().to_string(),
+    };
+    options.push(cancel_label);
     let rec_idx = find_recommended_index(formats, default_quality);
 
+    let prompt_title =
+        "Select a format to download (Use arrow keys, Enter to select, Esc to cancel):";
     let message = if let Some(header) = format_table_header(ctx.term_width, ctx.color_level) {
-        format!(
-            "Select a format to download (Use arrow keys):\r\n   {}",
-            header
-        )
+        format!("{}\r\n   {}", prompt_title, header)
     } else {
-        "Select a format to download (Use arrow keys):".to_string()
+        prompt_title.to_string()
     };
 
     match Select::new(&message, options)
         .with_initial_index(rec_idx)
         .prompt_index()
     {
-        Ok(index) => Some(formats[index].format_id.clone()),
+        Ok(index) => resolve_selected_format_id(formats, index),
         Err(_) => None,
     }
+}
+
+fn resolve_selected_format_id(formats: &[MediaFormat], index: usize) -> Option<String> {
+    formats.get(index).map(|f| f.format_id.clone())
 }
 
 pub fn prompt_folder_path(default_path: &str) -> Option<std::path::PathBuf> {
@@ -363,16 +434,23 @@ pub fn interactive_config(config: &mut DwdrConfig) {
                         "144p",
                         "audio",
                     ];
-                    if let Ok(quality) =
-                        Select::new("Select Default Quality:", quality_opts).prompt()
+                    let current_idx = quality_opts
+                        .iter()
+                        .position(|&q| q.eq_ignore_ascii_case(&working.default_quality))
+                        .unwrap_or(0);
+                    if let Ok(quality) = Select::new("Select Default Quality:", quality_opts)
+                        .with_initial_index(current_idx)
+                        .prompt()
                     {
                         working.default_quality = quality.to_string();
                     }
                 } else if ans.starts_with("3.") {
                     cursor_idx = 2;
                     let parallel_opts: Vec<String> = (1..=16).map(|n| n.to_string()).collect();
+                    let current_idx = current_parallel_index(working.max_parallel_downloads);
                     if let Ok(Ok(parallel)) =
                         Select::new("Select Max Parallel Downloads:", parallel_opts)
+                            .with_initial_index(current_idx)
                             .prompt()
                             .map(|s| s.parse::<u8>())
                     {
@@ -384,37 +462,55 @@ pub fn interactive_config(config: &mut DwdrConfig) {
                         "Enabled (AVC/H.264 + AAC for older players/QuickTime)",
                         "Disabled (Default: prioritize AV1/VP9 for highest fidelity)",
                     ];
-                    if let Ok(choice) =
-                        Select::new("Select Compatibility Mode:", mode_opts).prompt()
+                    let current_idx = if working.compat_mode { 0 } else { 1 };
+                    if let Ok(choice) = Select::new("Select Compatibility Mode:", mode_opts)
+                        .with_initial_index(current_idx)
+                        .prompt()
                     {
                         working.compat_mode = choice.starts_with("Enabled");
                     }
                 } else if ans.starts_with("5.") {
                     cursor_idx = 4;
                     let anim_opts = vec!["Enabled", "Disabled"];
-                    if let Ok(choice) = Select::new("Select UI Animations:", anim_opts).prompt() {
+                    let current_idx = if working.animations { 0 } else { 1 };
+                    if let Ok(choice) = Select::new("Select UI Animations:", anim_opts)
+                        .with_initial_index(current_idx)
+                        .prompt()
+                    {
                         working.animations = choice == "Enabled";
                     }
                 } else if ans.starts_with("6.") {
                     cursor_idx = 5;
                     let watch_opts = vec!["Enabled", "Disabled"];
-                    if let Ok(choice) =
-                        Select::new("Select Auto-watch Downloads:", watch_opts).prompt()
+                    let current_idx = if working.auto_watch { 0 } else { 1 };
+                    if let Ok(choice) = Select::new("Select Auto-watch Downloads:", watch_opts)
+                        .with_initial_index(current_idx)
+                        .prompt()
                     {
                         working.auto_watch = choice == "Enabled";
                     }
                 } else if ans.starts_with("7.") {
                     cursor_idx = 6;
                     let bell_opts = vec!["Enabled", "Disabled"];
+                    let current_idx = if working.bell { 0 } else { 1 };
                     if let Ok(choice) =
-                        Select::new("Select Terminal Bell on completion:", bell_opts).prompt()
+                        Select::new("Select Terminal Bell on completion:", bell_opts)
+                            .with_initial_index(current_idx)
+                            .prompt()
                     {
                         working.bell = choice == "Enabled";
                     }
                 } else if ans.starts_with("8.") {
                     cursor_idx = 7;
                     let theme_opts = vec!["auto", "unicode", "ascii"];
-                    if let Ok(choice) = Select::new("Select UI Theme Mode:", theme_opts).prompt() {
+                    let current_idx = theme_opts
+                        .iter()
+                        .position(|&t| t.eq_ignore_ascii_case(&working.theme))
+                        .unwrap_or(0);
+                    if let Ok(choice) = Select::new("Select UI Theme Mode:", theme_opts)
+                        .with_initial_index(current_idx)
+                        .prompt()
+                    {
                         working.theme = choice.to_string();
                     }
                 } else if ans.starts_with("9.") {
@@ -437,10 +533,12 @@ pub fn interactive_config(config: &mut DwdrConfig) {
                         "Auto-detect installed browser",
                         "Custom cookies file or profile path...",
                     ];
+                    let current_idx = current_cookie_index(working.cookies.as_deref());
                     if let Ok(choice) = Select::new(
                         "Select Browser for Cookies & Anti-Bot Authentication:",
                         cookie_opts,
                     )
+                    .with_initial_index(current_idx)
                     .prompt()
                     {
                         match choice {
@@ -507,5 +605,64 @@ pub fn interactive_config(config: &mut DwdrConfig) {
                 break;
             }
         }
+    }
+}
+
+fn current_parallel_index(parallel: u8) -> usize {
+    (parallel.saturating_sub(1) as usize).min(15)
+}
+
+fn current_cookie_index(cookies: Option<&str>) -> usize {
+    match cookies.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("none") => 0,
+        Some("brave") => 1,
+        Some("chrome") => 2,
+        Some("edge") => 3,
+        Some("firefox") => 4,
+        Some("opera") => 5,
+        Some("vivaldi") => 6,
+        Some("chromium") => 7,
+        Some("safari") => 8,
+        Some("auto") => 9,
+        Some(_) => 10,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_current_parallel_and_cookie_indices() {
+        assert_eq!(current_parallel_index(1), 0);
+        assert_eq!(current_parallel_index(3), 2);
+        assert_eq!(current_parallel_index(16), 15);
+        assert_eq!(current_parallel_index(99), 15);
+
+        assert_eq!(current_cookie_index(None), 0);
+        assert_eq!(current_cookie_index(Some("brave")), 1);
+        assert_eq!(current_cookie_index(Some("auto")), 9);
+        assert_eq!(current_cookie_index(Some("/path/to/cookies.txt")), 10);
+    }
+
+    #[test]
+    fn test_resolve_selected_format_id_handles_cancel_index() {
+        let formats = vec![MediaFormat {
+            format_id: "137".to_string(),
+            ext: "mp4".to_string(),
+            resolution: "1080p".to_string(),
+            filesize: Some(1024.0),
+            is_estimated: false,
+            is_hdr: false,
+            vcodec: "avc1".to_string(),
+            acodec: "none".to_string(),
+            height: Some(1080),
+        }];
+
+        assert_eq!(
+            resolve_selected_format_id(&formats, 0),
+            Some("137".to_string())
+        );
+        assert_eq!(resolve_selected_format_id(&formats, 1), None);
     }
 }

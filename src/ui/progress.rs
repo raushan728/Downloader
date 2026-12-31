@@ -4,9 +4,8 @@ use colored::Colorize;
 
 use crate::ui::text::{truncate_display, visible_width};
 use crate::ui::theme::{
-    BLOCK_CHARS_ASCII, BLOCK_CHARS_UNICODE, BREAKPOINT_COMPACT, BREAKPOINT_NARROW, BREAKPOINT_WIDE,
-    ColorLevel, SPARKLINE_ASCII, SPARKLINE_UNICODE, ThemeMode, style_cyan_to_green, symbol_arrow,
-    symbol_check,
+    BREAKPOINT_COMPACT, BREAKPOINT_NARROW, BREAKPOINT_WIDE, ColorLevel, SPARKLINE_ASCII,
+    SPARKLINE_UNICODE, ThemeMode, style_cyan_to_green, symbol_arrow, symbol_check,
 };
 
 /// Aggregate statistics captured across the duration of a download.
@@ -181,17 +180,24 @@ pub fn render_phase_stepper(phase: DownloadPhase, theme: &ThemeMode, color: Colo
         if is_done {
             match color {
                 ColorLevel::None => format!("[{} {}]", check, name),
-                _ => format!("[{} {}]", check, name).green().to_string(),
+                _ => match theme {
+                    ThemeMode::Unicode => format!("{} {}", check, name).green().to_string(),
+                    ThemeMode::Ascii => format!("[{} {}]", check, name).green().to_string(),
+                },
             }
         } else if is_current {
-            match color {
-                ColorLevel::None => format!(">{name}<"),
-                _ => format!(">{name}<").cyan().bold().to_string(),
+            match (theme, color) {
+                (ThemeMode::Unicode, ColorLevel::None) => format!("● {}", name),
+                (ThemeMode::Unicode, _) => format!("● {}", name).bright_cyan().bold().to_string(),
+                (ThemeMode::Ascii, ColorLevel::None) => format!(">{name}<"),
+                (ThemeMode::Ascii, _) => format!(">{name}<").cyan().bold().to_string(),
             }
         } else {
-            match color {
-                ColorLevel::None => format!(" {} ", name),
-                _ => format!(" {} ", name).bright_black().to_string(),
+            match (theme, color) {
+                (ThemeMode::Unicode, ColorLevel::None) => format!("○ {}", name),
+                (ThemeMode::Unicode, _) => format!("○ {}", name).bright_black().to_string(),
+                (ThemeMode::Ascii, ColorLevel::None) => format!(" {} ", name),
+                (ThemeMode::Ascii, _) => format!(" {} ", name).bright_black().to_string(),
             }
         }
     };
@@ -287,9 +293,9 @@ pub fn render_bar_pure(
         };
         let pos = if step < max_pos { step } else { period - step };
 
-        let block_char = match theme {
-            ThemeMode::Unicode => '█',
-            ThemeMode::Ascii => '#',
+        let (block_char, empty_char) = match theme {
+            ThemeMode::Unicode => ('█', '░'),
+            ThemeMode::Ascii => ('#', ' '),
         };
 
         let mut bar_content = String::with_capacity(bar_width);
@@ -297,7 +303,7 @@ pub fn render_bar_pure(
             if i >= pos && i < pos + block_size {
                 bar_content.push(block_char);
             } else {
-                bar_content.push(' ');
+                bar_content.push(empty_char);
             }
         }
 
@@ -326,22 +332,14 @@ pub fn render_bar_pure(
     };
     let speed_str = format_speed(state.speed_bytes_sec);
     let eta_str = format_eta(state.eta_seconds);
-    let sparkline = render_sparkline(&state.sparkline_samples, theme);
 
     if terminal_width >= BREAKPOINT_WIDE {
         let available_bar = (terminal_width.saturating_sub(65)).clamp(8, 20);
         let bar_visual = render_sub_character_bar(pct_clamped, available_bar, theme, color);
-        let base_line = format!(
+        format!(
             "[{}] {:>5.1}% [{:>8} / {:>8}] at {:>9} ETA {}",
             bar_visual, pct_clamped, downloaded_str, total_str, speed_str, eta_str
-        );
-        let base_w = visible_width(&base_line);
-        let spark_w = visible_width(&sparkline);
-        if !sparkline.is_empty() && terminal_width >= base_w + 2 + spark_w {
-            format!("{}  {}", base_line, sparkline)
-        } else {
-            base_line
-        }
+        )
     } else if terminal_width >= BREAKPOINT_COMPACT {
         let available_bar = (terminal_width.saturating_sub(48)).clamp(6, 12);
         let bar_visual = render_sub_character_bar(pct_clamped, available_bar, theme, color);
@@ -371,9 +369,9 @@ fn render_sub_character_bar(
     let full_blocks = total_filled.floor() as usize;
     let fraction = total_filled - (full_blocks as f64);
 
-    let (full_char, sub_chars) = match theme {
-        ThemeMode::Unicode => ('█', BLOCK_CHARS_UNICODE),
-        ThemeMode::Ascii => ('#', BLOCK_CHARS_ASCII),
+    let full_char = match theme {
+        ThemeMode::Unicode => '█',
+        ThemeMode::Ascii => '#',
     };
 
     let mut out = String::with_capacity(width * 32);
@@ -384,14 +382,37 @@ fn render_sub_character_bar(
     }
 
     if full_blocks < width {
-        if theme == &ThemeMode::Unicode {
-            let sub_idx = ((fraction * 8.0).round() as usize).min(8);
-            if sub_idx > 0 {
-                let sub_char = sub_chars[sub_idx];
-                let block_ratio = (full_blocks as f64) / (width as f64);
-                out.push_str(&style_cyan_to_green(sub_char, block_ratio, color));
+        let track_char = match theme {
+            ThemeMode::Unicode => '░',
+            ThemeMode::Ascii => ' ',
+        };
+        let push_track = |buf: &mut String, count: usize| {
+            if count == 0 {
+                return;
+            }
+            let raw: String = std::iter::repeat_n(track_char, count).collect();
+            if theme == &ThemeMode::Unicode && color != ColorLevel::None {
+                buf.push_str(&raw.bright_black().to_string());
             } else {
-                out.push(' ');
+                buf.push_str(&raw);
+            }
+        };
+
+        if theme == &ThemeMode::Unicode {
+            let edge_char = if fraction >= 0.75 {
+                Some('█')
+            } else if fraction >= 0.45 {
+                Some('▓')
+            } else if fraction >= 0.15 {
+                Some('▒')
+            } else {
+                None
+            };
+            if let Some(ch) = edge_char {
+                let block_ratio = (full_blocks as f64) / (width as f64);
+                out.push_str(&style_cyan_to_green(ch, block_ratio, color));
+            } else {
+                push_track(&mut out, 1);
             }
         } else if fraction >= 0.5 {
             out.push('#');
@@ -400,9 +421,7 @@ fn render_sub_character_bar(
         }
 
         let remaining = width.saturating_sub(full_blocks + 1);
-        for _ in 0..remaining {
-            out.push(' ');
-        }
+        push_track(&mut out, remaining);
     }
 
     out
@@ -557,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_bar_pure_sparkline_fit_in_color_mode() {
+    fn test_render_bar_pure_omits_sparkline_in_wide_mode() {
         let state = ProgressState {
             percent: 75.0,
             downloaded_bytes: 75 * 1024 * 1024,
@@ -580,8 +599,8 @@ mod tests {
             );
             let sparkline = render_sparkline(&state.sparkline_samples, &ThemeMode::Unicode);
             assert!(
-                line.contains(&sparkline),
-                "At width {}: sparkline {:?} was expected in rendered output {:?}",
+                !line.contains(&sparkline),
+                "At width {}: sparkline {:?} should not appear in rendered output {:?}",
                 width,
                 sparkline,
                 line
@@ -593,8 +612,9 @@ mod tests {
     fn test_render_phase_stepper() {
         let s_uni =
             render_phase_stepper(DownloadPhase::Audio, &ThemeMode::Unicode, ColorLevel::None);
-        assert!(s_uni.contains("✓"));
-        assert!(s_uni.contains(">Audio<"));
+        assert!(s_uni.contains("✓ Video"));
+        assert!(s_uni.contains("● Audio"));
+        assert!(s_uni.contains("○ Merge"));
 
         let s_asc = render_phase_stepper(DownloadPhase::Audio, &ThemeMode::Ascii, ColorLevel::None);
         assert!(s_asc.contains(symbol_check(&ThemeMode::Ascii)));
@@ -602,18 +622,18 @@ mod tests {
 
         let s_merge =
             render_phase_stepper(DownloadPhase::Merge, &ThemeMode::Unicode, ColorLevel::None);
-        assert!(s_merge.contains(">Merge<"));
-        assert!(s_merge.contains("[✓ Video]"));
-        assert!(s_merge.contains("[✓ Audio]"));
+        assert!(s_merge.contains("● Merge"));
+        assert!(s_merge.contains("✓ Video"));
+        assert!(s_merge.contains("✓ Audio"));
 
         let s_fin = render_phase_stepper(
             DownloadPhase::Finalize,
             &ThemeMode::Unicode,
             ColorLevel::None,
         );
-        assert!(s_fin.contains(">Merge<"));
-        assert!(s_fin.contains("[✓ Video]"));
-        assert!(s_fin.contains("[✓ Audio]"));
+        assert!(s_fin.contains("● Merge"));
+        assert!(s_fin.contains("✓ Video"));
+        assert!(s_fin.contains("✓ Audio"));
     }
 
     #[test]
@@ -698,7 +718,7 @@ mod tests {
             0,
             true,
         );
-        assert!(frame_120.contains(">Video<"));
+        assert!(frame_120.contains("● Video"));
 
         let frame_50 = render_foreground_frame(
             &video_state,

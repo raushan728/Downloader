@@ -22,13 +22,17 @@ use crate::ui::progress::{
 };
 use crate::ui::smooth::{EasedProgress, PlainProgressThrottle, SpeedSmoother};
 use crate::ui::terminal_title::{clear_taskbar_progress, set_taskbar_progress, set_terminal_title};
-use crate::ui::text::{sanitize_display, visible_width};
-use crate::ui::theme::{SAMPLE_INTERVAL_MS, STALL_THRESHOLD, TICK_MS};
+use crate::ui::text::{sanitize_display, strip_ansi, visible_width};
+use crate::ui::theme::{SAMPLE_INTERVAL_MS, STALL_THRESHOLD};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct VideoInfo {
     pub title: String,
     pub duration: Option<f64>,
+    #[serde(default)]
+    pub uploader: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
     pub formats: Vec<MediaFormat>,
 }
 
@@ -412,6 +416,32 @@ pub fn parse_video_info_json_ext(stdout_str: &str, compat_mode: bool) -> Result<
 
     let title = sanitize_display(raw["title"].as_str().unwrap_or("Unknown Title"));
     let duration = raw["duration"].as_f64();
+    let uploader = raw["uploader"]
+        .as_str()
+        .map(sanitize_display)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            raw["channel"]
+                .as_str()
+                .map(sanitize_display)
+                .filter(|s| !s.is_empty())
+        });
+    let description = raw["description"]
+        .as_str()
+        .map(|s| {
+            strip_ansi(s)
+                .chars()
+                .filter_map(|c| match c {
+                    '\n' => Some('\n'),
+                    '\t' | '\r' => Some(' '),
+                    _ if !c.is_control() => Some(c),
+                    _ => None,
+                })
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
+        .filter(|s| !s.is_empty());
 
     let empty_formats = Vec::new();
     let raw_formats = raw["formats"].as_array().unwrap_or(&empty_formats);
@@ -675,6 +705,8 @@ pub fn parse_video_info_json_ext(stdout_str: &str, compat_mode: bool) -> Result<
     Ok(VideoInfo {
         title,
         duration,
+        uploader,
+        description,
         formats,
     })
 }
@@ -901,6 +933,8 @@ pub fn build_ytdlp_info_cmd(yt_dlp_path: &Path, url: &str) -> Command {
 pub fn build_ytdlp_info_cmd_ext(yt_dlp_path: &Path, url: &str, cookies: Option<&str>) -> Command {
     let mut cmd = Command::new(yt_dlp_path);
     cmd.stdin(Stdio::null())
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUTF8", "1")
         .arg("-J")
         .arg("--no-warnings")
         .arg("--no-playlist")
@@ -1653,6 +1687,7 @@ pub fn build_ytdlp_download_cmd_full(
 ) -> Command {
     let clean_dir = download_dir.trim_end_matches(['/', '\\']);
     let mut cmd = Command::new(yt_dlp_path);
+    cmd.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1");
 
     let (is_audio, has_audio, clean_format_id) = if let Some(stripped) =
         format_id.strip_prefix("audio:")
@@ -1931,6 +1966,7 @@ pub fn download_media_full(
             let mut last_frame = String::new();
             let mut last_term_w: usize = 0;
             let mut last_sample_time = Instant::now();
+            let mut last_display_time: Option<Instant> = None;
 
             while running_render.load(Ordering::Relaxed) {
                 let (state, target_pct) = {
@@ -1967,61 +2003,41 @@ pub fn download_media_full(
                     (state, guard.target_percent)
                 };
 
-                let is_fin = state.is_finalizing;
-                set_taskbar_progress(target_pct as u8);
-                if let Some(ref t) = title_opt {
-                    set_terminal_title(&format!("DWDR - {:.0}% - {}", target_pct, t));
-                }
-
-                let term_w = UiContext::current_width();
-                let show_stepper = !is_audio_only;
-                let frame =
-                    render_foreground_frame(&state, term_w, &theme, color, tick, show_stepper);
-
-                // Clean wrapped rows when terminal width changes to prevent duplicate line artifacts on Windows Conhost.
-                if term_w != last_term_w && last_term_w > 0 {
-                    let prev_vis = visible_width(&last_frame);
-                    let wrapped_rows = if term_w > 0 && prev_vis >= term_w {
-                        (prev_vis / term_w).min(10) as u16
-                    } else {
-                        0
-                    };
-                    if wrapped_rows > 0 {
-                        let _ = crossterm::execute!(
-                            stdout(),
-                            crossterm::cursor::MoveUp(wrapped_rows),
-                            crossterm::cursor::MoveToColumn(0),
-                            crossterm::terminal::Clear(
-                                crossterm::terminal::ClearType::FromCursorDown
-                            )
-                        );
-                    } else {
-                        let _ = crossterm::execute!(
-                            stdout(),
-                            crossterm::cursor::MoveToColumn(0),
-                            crossterm::terminal::Clear(crossterm::terminal::ClearType::CurrentLine)
-                        );
+                let should_display =
+                    last_display_time.is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
+                if should_display {
+                    last_display_time = Some(Instant::now());
+                    set_taskbar_progress(target_pct as u8);
+                    if let Some(ref t) = title_opt {
+                        set_terminal_title(&format!("DWDR - {:.0}% - {}", target_pct, t));
                     }
-                    last_frame.clear();
-                }
-                last_term_w = term_w;
 
-                if frame != last_frame {
-                    print!("\r\x1b[2K{}", frame);
-                    let _ = stdout().flush();
-                    last_frame = frame;
+                    let term_w = UiContext::current_width();
+                    let show_stepper = !is_audio_only;
+                    let frame =
+                        render_foreground_frame(&state, term_w, &theme, color, tick, show_stepper);
+
+                    // Clean wrapped rows when terminal width changes to prevent duplicate line artifacts on Windows Conhost.
+                    if term_w != last_term_w && last_term_w > 0 {
+                        clear_rendered_frame(&last_frame, term_w);
+                        last_frame.clear();
+                    }
+                    last_term_w = term_w;
+
+                    if frame != last_frame {
+                        print!("\r\x1b[2K{}", frame);
+                        let _ = stdout().flush();
+                        last_frame = frame;
+                    }
+
+                    tick = tick.wrapping_add(1);
                 }
 
-                tick = tick.wrapping_add(1);
-                // Throttle progress updates to ~500ms for stable stats without jitter, using 80ms for finalizer animation.
-                let sleep_duration = if is_fin {
-                    Duration::from_millis(TICK_MS)
-                } else {
-                    Duration::from_millis(500)
-                };
-                thread::sleep(sleep_duration);
+                // Sample/ease at 250ms while keeping terminal redraws and title updates at 1s.
+                thread::sleep(Duration::from_millis(SAMPLE_INTERVAL_MS));
             }
 
+            clear_rendered_frame(&last_frame, UiContext::current_width());
             (smoother.peak, smoother.sparkline_samples())
         }))
     } else {
@@ -2127,60 +2143,26 @@ pub fn download_media_full(
                     render_progress_bar(combined_pct, &d_str, &t_str, &s_str, &e_str)
                 );
             }
-        } else if line.starts_with("[Merger]") || line.contains("Merging formats") {
-            let msg = "Merging video and audio tracks...";
-            if is_rich {
-                let mut guard = shared.lock().unwrap_or_else(|p| p.into_inner());
-                guard.target_percent = 100.0;
-                guard.phase = DownloadPhase::Finalize;
-                guard.is_finalizing = true;
-                guard.finalizing_msg = Some(msg.to_string());
+        } else if let Some((phase, msg)) =
+            if line.starts_with("[Merger]") || line.contains("Merging formats") {
+                Some((DownloadPhase::Finalize, "Merging video and audio tracks..."))
+            } else if line.starts_with("[ExtractAudio]") {
+                Some((DownloadPhase::Extract, "Extracting audio stream..."))
+            } else if line.starts_with("[Fixup") {
+                Some((DownloadPhase::Finalize, "Correcting media container..."))
+            } else if line.starts_with("POSTPROCESS|") {
+                Some((DownloadPhase::Finalize, "Packaging final media..."))
             } else {
-                println!(
-                    "[download] [{}] 100.0% [Finalizing: {}]",
-                    "=".repeat(25),
-                    msg
-                );
+                None
             }
-        } else if line.starts_with("[ExtractAudio]") {
-            let msg = "Extracting audio stream...";
+        {
             if is_rich {
                 let mut guard = shared.lock().unwrap_or_else(|p| p.into_inner());
                 guard.target_percent = 100.0;
-                guard.phase = DownloadPhase::Extract;
+                guard.phase = phase;
                 guard.is_finalizing = true;
                 guard.finalizing_msg = Some(msg.to_string());
-            } else {
-                println!(
-                    "[download] [{}] 100.0% [Finalizing: {}]",
-                    "=".repeat(25),
-                    msg
-                );
-            }
-        } else if line.starts_with("[Fixup") {
-            let msg = "Correcting media container...";
-            if is_rich {
-                let mut guard = shared.lock().unwrap_or_else(|p| p.into_inner());
-                guard.target_percent = 100.0;
-                guard.phase = DownloadPhase::Finalize;
-                guard.is_finalizing = true;
-                guard.finalizing_msg = Some(msg.to_string());
-            } else {
-                println!(
-                    "[download] [{}] 100.0% [Finalizing: {}]",
-                    "=".repeat(25),
-                    msg
-                );
-            }
-        } else if line.starts_with("POSTPROCESS|") {
-            let msg = "Packaging final media...";
-            if is_rich {
-                let mut guard = shared.lock().unwrap_or_else(|p| p.into_inner());
-                guard.target_percent = 100.0;
-                guard.phase = DownloadPhase::Finalize;
-                guard.is_finalizing = true;
-                guard.finalizing_msg = Some(msg.to_string());
-            } else {
+            } else if !ctx.is_tty {
                 println!(
                     "[download] [{}] 100.0% [Finalizing: {}]",
                     "=".repeat(25),
@@ -2211,10 +2193,7 @@ pub fn download_media_full(
 
     running.store(false, Ordering::Relaxed);
     let (peak_speed, samples) = if let Some(handle) = render_handle {
-        let res = handle.join().unwrap_or((0.0, Vec::new()));
-        print!("\r\x1b[2K");
-        let _ = stdout().flush();
-        res
+        handle.join().unwrap_or((0.0, Vec::new()))
     } else {
         (peak_speed_plain, Vec::new())
     };
@@ -2252,6 +2231,33 @@ pub fn download_media_full(
         clear_taskbar_progress();
         set_terminal_title("DWDR - Error");
         Err(extract_engine_error(&stderr_output))
+    }
+}
+
+/// Clears the previously rendered foreground progress frame, including any wrapped rows.
+fn clear_rendered_frame(last_frame: &str, term_w: usize) {
+    if last_frame.is_empty() {
+        return;
+    }
+    let prev_vis = visible_width(last_frame);
+    let wrapped_rows = if term_w > 0 && prev_vis > term_w {
+        ((prev_vis - 1) / term_w).min(10) as u16
+    } else {
+        0
+    };
+    if wrapped_rows > 0 {
+        let _ = crossterm::execute!(
+            stdout(),
+            crossterm::cursor::MoveUp(wrapped_rows),
+            crossterm::cursor::MoveToColumn(0),
+            crossterm::terminal::Clear(crossterm::terminal::ClearType::FromCursorDown)
+        );
+    } else {
+        let _ = crossterm::execute!(
+            stdout(),
+            crossterm::cursor::MoveToColumn(0),
+            crossterm::terminal::Clear(crossterm::terminal::ClearType::CurrentLine)
+        );
     }
 }
 

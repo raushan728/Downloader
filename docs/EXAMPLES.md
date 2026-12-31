@@ -41,17 +41,20 @@ dwdr
 ```text
 INFO: Welcome to DWDR Interactive Shell. Type a URL to download, 'status' for live progress, 'help' for commands, or 'exit' to quit.
 dwdr > https://www.youtube.com/watch?v=dQw4w9WgXcQ
-Valid URL detected. Resolving engine paths...
 INFO: Fetching media details from the server...
-Successfully fetched data for: Rick Astley - Never Gonna Give You Up (Official Music Video)
-Extracted 9 formats.
-INFO: Manual selection requested...
-? Select a format to download (Use arrow keys):
+INFO: Successfully fetched data for: Rick Astley - Never Gonna Give You Up (Official Music Video)
+
+Rick Astley - Never Gonna Give You Up (Official Music Video) · 03:33 | 9 formats
+Description hidden (pass --show-desc or type 'desc' in shell to view)
+
+▌ Select a format to download (Use arrow keys, Enter to select, Esc to cancel):
  > [VIDEO] | 1080p  | mp4  | 42.1 MB
    [VIDEO] | 480p   | mp4  | 18.5 MB
    [VIDEO] | 360p   | mp4  | 11.2 MB
    [AUDIO] | Audio  | m4a  | 3.4 MB
-SUCCESS: Selected format: 1080p (mp4, 42.1 MB) (Format ID: 137). Download sequence will start here.
+   Cancel
+  Format: 1080p (mp4, 42.1 MB)
+
 INFO: Download started for: "Rick Astley - Never Gonna Give You Up (Official Music Video)" [Active: 1/3, Queued: 0]
 
 dwdr > queue
@@ -193,13 +196,15 @@ dwdr "https://www.instagram.com/reel/EXAMPLE/"
 ### Format Selection Prompt
 ```text
 INFO: Fetching media details from the server...
-Successfully fetched data for: Sample Reel
-Extracted 3 formats.
-INFO: Manual selection requested...
-? Select a format to download (Use arrow keys):
+INFO: Successfully fetched data for: Sample Reel
+
+▌ Sample Reel · 00:30 | 3 formats
+
+▌ Select a format to download (Use arrow keys, Enter to select, Esc to cancel):
  > [VIDEO] | 1080p  | mp4  | ~18.5 MB (Est.)
    [VIDEO] | 720p   | mp4  | ~9.2 MB (Est.)
    [AUDIO] | Audio  | m4a  | ~1.2 MB (Est.)
+   Cancel
 ```
 
 Formats with server-verified filesizes (e.g. YouTube) display clean exact sizes (e.g. `42.1 MB`), while platforms without explicit size metadata clearly show estimated totals (`~X.X MB (Est.)`) or `Stream Size Pending` for live broadcasts.

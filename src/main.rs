@@ -1,7 +1,7 @@
 use clap::Parser;
 use colored::Colorize;
 use dwdr::cli::router::{Cli, Commands};
-use dwdr::cli::shell::{process_url, reset_terminal_state, start_repl};
+use dwdr::cli::shell::{process_url_ext, reset_terminal_state, start_repl};
 use dwdr::config::manager::{ConfigManager, normalize_cookie_value};
 use dwdr::engine::downloader::cancel_direct_download;
 use dwdr::engine::queue::cancel_global_downloads;
@@ -79,7 +79,7 @@ fn main() {
     UiContext::init(&config, cli.no_animation, cli.quiet);
 
     if let Some(url) = cli.url {
-        let result = process_url(&url, &mut config, cli.force);
+        let result = process_url_ext(&url, &mut config, cli.force, cli.show_desc);
         #[cfg(target_os = "windows")]
         dwdr::cli::shell::restore_windows_console();
         reset_terminal_state();

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.2.1] - 2026-12-31
+
+### Added
+
+- **Terminal Markdown & Neon UI (`ui::markdown`, `ui::banner`, `ui::spinner`)**: Added lightweight markdown rendering (`render_markdown`), 4-color neon horizontal rules (`render_neon_rule`), left-to-right running color shimmer on spinners and `wait` (`render_shimmer_text`, `render_sweep_bar`), and multi-color neon banner styling.
+- **Video Description Toggle (`cli::router`, `cli::shell`, `engine::downloader`)**: Extracted `uploader` and `description` in `VideoInfo`, hiding full descriptions by default with `--show-desc` (CLI/REPL) and `desc` / `desc on` / `desc off` commands in the interactive shell.
+- **Format Picker & Wait Detach Controls (`cli::prompts`, `cli::shell`)**: Added a `Cancel` option and `Esc to cancel` hint to format selection, added `Esc`/`q` detach support to `wait`, and added `q` as an exit alias alongside `exit` and `quit`.
+- **Engine Download Progress (`engine::updater`)**: Added an `indicatif` progress bar when downloading missing `yt-dlp` and `FFmpeg` binaries.
+
+### Changed
+
+- **Cleaner Terminal Output & 1s Update Cadence (`engine::downloader`, `engine::queue`, `ui::progress`, `ui::format_table`, `cli::prompts`, `cli::shell`)**: Throttled download progress, ETA, and terminal title updates to 1 second; cleared wrapped finalizing frames on completion; removed `[R]` and `Ratio` from the format table and trailing sparkline from the live progress bar; replaced `===` headings and `[#N]` badges with neon `▌` headers and `• [N]` badges in Unicode mode; preserved the banner on `clear`; updated `active` to show status without a progress bar; reported exact active/queued counts on `cancel`; initialized `interactive_config` sub-menus on the current setting; and set `PYTHONIOENCODING=utf-8` / `PYTHONUTF8=1` on `yt-dlp` invocations.
+- **README (`README.md`)**: Removed the demo GIF/MP4 video block.
+
 ## [0.2.0] - 2026-10-26
 
 ### Added

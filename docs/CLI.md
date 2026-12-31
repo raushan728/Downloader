@@ -21,6 +21,7 @@ dwdr [COMMAND]
 | `-f`, `--force` | Force overwrite existing destination media files without prompting. |
 | `--no-animation` | Disables dynamic terminal animations, spinners, and live progress bars (forces plain linear output). |
 | `-q`, `--quiet` | Suppresses the startup banner, non-essential greetings, and informational status chatter. |
+| `--show-desc` | Shows the full video description in terminal output (hidden by default). |
 | `--cookies <BROWSER_OR_FILE>` | Browser name (`brave`, `chrome`, `edge`, `firefox`, `opera`, `vivaldi`, `chromium`, `safari`, `auto`) or path to `cookies.txt` for Smart Cookie Fallback authentication. |
 | `-h`, `--help` | Prints help information, commands, and examples. |
 | `-V`, `--version` | Prints compiled binary version information. |
@@ -69,7 +70,7 @@ You are greeted with the interactive prompt:
 
 ```text
 ┌───────────────────────────────────────────────────┐
-│  DWDR v0.2.0 — Terminal Media Downloader          │
+│  DWDR v0.2.1 — Terminal Media Downloader          │
 │  Type a URL to start, 'help' for commands         │
 └───────────────────────────────────────────────────┘
 dwdr >
@@ -83,13 +84,14 @@ dwdr >
 - Type `list` to view a complete session report with active download metrics, completed file locations (verifying physical existence on disk), and failure reasons.
 - Type `queue` to inspect queue limits and waiting tasks in FIFO order.
 - Type `queue live` (or `queue -l`) to launch an in-place real-time visual monitor of queue slots and active task progress.
-- Type `active` to take a fast static snapshot of active downloads without entering live view.
-- Type `wait` to pause and wait until all active and queued downloads finish.
-- Type `cancel` to abort running downloads and flush the waiting queue.
+- Type `active` to take a fast static status snapshot of active and queued downloads without entering live view.
+- Type `wait` to pause and wait until all active and queued downloads finish (press `Esc` or `q` to detach back to the prompt).
+- Type `cancel` to abort running downloads, flush the waiting queue, and print the cancelled counts.
+- Type `desc`, `desc on`, or `desc off` to view the last fetched media description or toggle automatic description display.
 - Type `config` or `settings` to launch the interactive settings menu (disabled while downloads are actively in flight).
-- Type `cls` or `clear` to clear the terminal screen buffer.
+- Type `cls` or `clear` to clear the terminal screen buffer while keeping the startup banner.
 - Type `help` to display interactive shell command syntax.
-- Type `exit` or `quit` (or press `Ctrl+C`) to exit the session (prompts for confirmation if background downloads are active).
+- Type `exit`, `quit`, or `q` (or press `Ctrl+C`) to exit the session (prompts for confirmation if background downloads are active).
 
 ---
 

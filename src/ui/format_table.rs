@@ -9,78 +9,14 @@ pub fn format_table_header(term_width: usize, color: ColorLevel) -> Option<Strin
     if term_width < BREAKPOINT_TABLE {
         return None;
     }
-    let header = if term_width >= 100 {
-        format!(
-            "{:<7} | {:<6} | {:<7} | {:<4} | {:<18} | {:<8}",
-            "Type", "Res", "Codec", "Ext", "Size", "Ratio"
-        )
-    } else {
-        format!(
-            "{:<7} | {:<6} | {:<7} | {:<4} | {:<18}",
-            "Type", "Res", "Codec", "Ext", "Size"
-        )
-    };
+    let header = format!(
+        "{:<7} | {:<6} | {:<7} | {:<4} | {:<18}",
+        "Type", "Res", "Codec", "Ext", "Size"
+    );
     Some(match color {
         ColorLevel::None => header,
         _ => header.bold().to_string(),
     })
-}
-
-/// Computes a relative size bar using block characters proportional to the largest candidate format.
-pub fn render_relative_size_bar(
-    size_bytes: Option<f64>,
-    max_bytes: f64,
-    bar_width: usize,
-    theme: &ThemeMode,
-) -> String {
-    let size = match size_bytes {
-        Some(s) if s > 0.0 => s,
-        _ => return " ".repeat(bar_width),
-    };
-
-    if max_bytes <= 0.0 {
-        return " ".repeat(bar_width);
-    }
-
-    let ratio = (size / max_bytes).clamp(0.0, 1.0);
-    let filled_f = ratio * (bar_width as f64);
-    let full = filled_f.floor() as usize;
-    let fraction = filled_f - (full as f64);
-
-    let block_char = match theme {
-        ThemeMode::Unicode => '█',
-        ThemeMode::Ascii => '#',
-    };
-
-    let mut out = String::with_capacity(bar_width);
-    for _ in 0..full.min(bar_width) {
-        out.push(block_char);
-    }
-
-    if full < bar_width {
-        if theme == &ThemeMode::Unicode {
-            let sub = if fraction >= 0.75 {
-                '▊'
-            } else if fraction >= 0.5 {
-                '▌'
-            } else if fraction >= 0.25 {
-                '▎'
-            } else {
-                ' '
-            };
-            out.push(sub);
-        } else if fraction >= 0.5 {
-            out.push('#');
-        } else {
-            out.push(' ');
-        }
-        let remaining = bar_width.saturating_sub(full + 1);
-        for _ in 0..remaining {
-            out.push(' ');
-        }
-    }
-
-    out
 }
 
 /// Identifies the default/recommended index for initial cursor focus.
@@ -98,22 +34,14 @@ pub fn find_recommended_index(formats: &[MediaFormat], default_quality: &str) ->
 /// Formats media format entries into table row strings for interactive selection.
 pub fn build_format_table_options(
     formats: &[MediaFormat],
-    default_quality: &str,
+    _default_quality: &str,
     term_width: usize,
-    theme: &ThemeMode,
+    _theme: &ThemeMode,
     color: ColorLevel,
 ) -> Vec<String> {
-    let max_size = formats
-        .iter()
-        .filter_map(|f| f.filesize)
-        .fold(0.0_f64, f64::max);
-
-    let rec_idx = find_recommended_index(formats, default_quality);
-
     formats
         .iter()
-        .enumerate()
-        .map(|(idx, f)| {
+        .map(|f| {
             let is_audio = f.is_audio();
             let tag = if is_audio { "[AUDIO]" } else { "[VIDEO]" };
             let codec = if is_audio {
@@ -141,15 +69,6 @@ pub fn build_format_table_options(
                 codec
             };
 
-            let rec_badge = if idx == rec_idx {
-                if color != ColorLevel::None {
-                    " [R]".green().to_string()
-                } else {
-                    " [R]".to_string()
-                }
-            } else {
-                String::new()
-            };
             let hdr_badge = if f.is_hdr {
                 if color != ColorLevel::None {
                     " [HDR]".yellow().to_string()
@@ -174,47 +93,19 @@ pub fn build_format_table_options(
             let ext_display = pad_w(&truncate_display(&f.ext, 4), 4);
             let codec_display = pad_w(&truncate_display(short_codec, 7), 7);
 
-            if term_width >= 100 {
-                let bar = render_relative_size_bar(f.filesize, max_size, 8, theme);
+            if term_width >= BREAKPOINT_TABLE {
                 format!(
-                    "{:<7} | {} | {} | {} | {} | {}{}{}",
-                    tag,
-                    res_display,
-                    codec_display,
-                    ext_display,
-                    size_display,
-                    bar,
-                    rec_badge,
-                    hdr_badge
-                )
-            } else if term_width >= BREAKPOINT_TABLE {
-                format!(
-                    "{:<7} | {} | {} | {} | {}{}{}",
-                    tag,
-                    res_display,
-                    codec_display,
-                    ext_display,
-                    size_display,
-                    rec_badge,
-                    hdr_badge
+                    "{:<7} | {} | {} | {} | {}{}",
+                    tag, res_display, codec_display, ext_display, size_display, hdr_badge
                 )
             } else if term_width >= 60 {
                 let short_tag = if is_audio { "[AUD]" } else { "[VID]" };
                 let compact_size = pad_w(&truncate_display(&f.format_filesize(), 12), 12);
                 format!(
-                    "{:<5} | {} | {} | {}{}{}",
-                    short_tag, res_display, ext_display, compact_size, rec_badge, hdr_badge
+                    "{:<5} | {} | {} | {}{}",
+                    short_tag, res_display, ext_display, compact_size, hdr_badge
                 )
             } else {
-                let compact_badge = if idx == rec_idx {
-                    if color != ColorLevel::None {
-                        " [R]".green().to_string()
-                    } else {
-                        " [R]".to_string()
-                    }
-                } else {
-                    String::new()
-                };
                 let res_trunc = pad_w(&truncate_display(&f.resolution, 6), 6);
                 let ext_trunc = pad_w(&truncate_display(&f.ext, 3), 3);
                 let raw_size = f.format_filesize();
@@ -223,10 +114,7 @@ pub fn build_format_table_options(
                 } else {
                     raw_size
                 };
-                format!(
-                    "{} | {} | {:<8}{}",
-                    res_trunc, ext_trunc, short_size, compact_badge
-                )
+                format!("{} | {} | {:<8}", res_trunc, ext_trunc, short_size)
             }
         })
         .collect()
@@ -236,13 +124,6 @@ pub fn build_format_table_options(
 mod tests {
     use super::*;
     use crate::ui::text::visible_width;
-
-    #[test]
-    fn test_relative_size_bar() {
-        let bar = render_relative_size_bar(Some(50.0), 100.0, 8, &ThemeMode::Ascii);
-        assert_eq!(bar.chars().count(), 8);
-        assert!(bar.starts_with("####"));
-    }
 
     #[test]
     fn test_find_recommended_index() {
@@ -309,7 +190,7 @@ mod tests {
         assert_eq!(wide_opts.len(), 2);
         assert!(wide_opts[0].contains("[VIDEO]"));
         assert!(wide_opts[0].contains("AV1"));
-        assert!(wide_opts[0].contains("[R]"));
+        assert!(!wide_opts[0].contains("[R]"));
         assert!(wide_opts[0].contains("[HDR]"));
         assert!(wide_opts[1].contains("[AUDIO]"));
         assert!(wide_opts[1].contains("AAC"));
@@ -319,7 +200,7 @@ mod tests {
             build_format_table_options(&fmts, "1080p", 60, &ThemeMode::Ascii, ColorLevel::None);
         assert_eq!(compact_opts.len(), 2);
         assert!(compact_opts[0].contains("[VID]"));
-        assert!(compact_opts[0].contains("[R]"));
+        assert!(!compact_opts[0].contains("[R]"));
         // Compact mode drops codec column
         assert!(!compact_opts[0].contains(" | AV1 | "));
     }
