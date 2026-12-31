@@ -1,44 +1,56 @@
-use std::io::IsTerminal;
-use std::time::Instant;
+use std::io::{IsTerminal, Write, stdout};
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use colored::Colorize;
-use indicatif::{ProgressBar, ProgressStyle};
+use indicatif::ProgressBar;
 
+use crate::ui::UiContext;
+use crate::ui::markdown::{render_shimmer_text, style_neon_accent};
+use crate::ui::text::truncate_display;
 use crate::ui::theme::{
-    ColorLevel, SPINNER_ASCII, SPINNER_UNICODE, ThemeMode, symbol_check, symbol_cross,
+    ColorLevel, SPINNER_ASCII, SPINNER_UNICODE, TICK_MS, ThemeMode, symbol_check, symbol_cross,
 };
 
-/// Braille / ASCII spinner wrapper for asynchronous background tasks.
+/// Braille / ASCII spinner wrapper for asynchronous background tasks with left-to-right neon shimmer.
 pub struct Spinner {
     pub start_time: Instant,
     pub message: String,
     pub pb: Option<ProgressBar>,
     pub theme: ThemeMode,
     pub color: ColorLevel,
+    stop_flag: Arc<AtomicBool>,
+    handle: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Spinner {
     pub fn new(message: &str, theme: ThemeMode, color: ColorLevel, animations: bool) -> Self {
         let is_tty = std::io::stdout().is_terminal();
-        let pb = if animations && is_tty && color != ColorLevel::None {
-            let pb = ProgressBar::new_spinner();
-            let tick_strings = match theme {
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let handle = if animations && is_tty && color != ColorLevel::None {
+            let msg_owned = message.to_string();
+            let flag = Arc::clone(&stop_flag);
+            let ticks = match theme {
                 ThemeMode::Unicode => SPINNER_UNICODE,
                 ThemeMode::Ascii => SPINNER_ASCII,
             };
-            let template = match color {
-                ColorLevel::None => "{spinner} {msg}",
-                _ => "{spinner:.cyan} {msg}",
-            };
-            if let Ok(style) = ProgressStyle::default_spinner()
-                .tick_strings(tick_strings)
-                .template(template)
-            {
-                pb.set_style(style);
-            }
-            pb.set_message(message.to_string());
-            pb.enable_steady_tick(std::time::Duration::from_millis(80));
-            Some(pb)
+            Some(std::thread::spawn(move || {
+                let mut tick: u64 = 0;
+                while !flag.load(Ordering::Relaxed) {
+                    let glyph = ticks[(tick as usize) % ticks.len()];
+                    let glyph_styled = style_neon_accent(glyph, color);
+                    let max_w = UiContext::current_width().saturating_sub(4);
+                    let truncated = truncate_display(&msg_owned, max_w);
+                    let shimmer = render_shimmer_text(&truncated, tick, color);
+                    print!("\r\x1b[2K{} {}", glyph_styled, shimmer);
+                    let _ = stdout().flush();
+                    tick = tick.wrapping_add(1);
+                    std::thread::sleep(Duration::from_millis(TICK_MS));
+                }
+            }))
         } else {
             match color {
                 ColorLevel::None => println!("INFO: {}", message),
@@ -50,18 +62,32 @@ impl Spinner {
         Self {
             start_time: Instant::now(),
             message: message.to_string(),
-            pb,
+            pb: None,
             theme,
             color,
+            stop_flag,
+            handle: Mutex::new(handle),
+        }
+    }
+
+    /// Stops the spinner animation thread and clears the current terminal line.
+    pub fn stop_and_clear(&self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+        let handle = self.handle.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some(h) = handle {
+            let _ = h.join();
+            print!("\r\x1b[2K");
+            let _ = stdout().flush();
+        }
+        if let Some(pb) = &self.pb {
+            pb.finish_and_clear();
         }
     }
 
     /// Completes the spinner and prints a single-line success notification with duration.
     pub fn finish_success(&self, result_msg: &str) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
-        if let Some(pb) = &self.pb {
-            pb.finish_and_clear();
-        }
+        self.stop_and_clear();
         let check = symbol_check(&self.theme);
         match self.color {
             ColorLevel::None => {
@@ -79,9 +105,7 @@ impl Spinner {
     /// Completes the spinner and prints an informational notification with duration.
     pub fn finish_info(&self, result_msg: &str) {
         let elapsed = self.start_time.elapsed().as_secs_f64();
-        if let Some(pb) = &self.pb {
-            pb.finish_and_clear();
-        }
+        self.stop_and_clear();
         let check = symbol_check(&self.theme);
         match self.color {
             ColorLevel::None => {
@@ -98,9 +122,7 @@ impl Spinner {
 
     /// Completes the spinner and prints an error notification.
     pub fn finish_error(&self, err_msg: &str) {
-        if let Some(pb) = &self.pb {
-            pb.finish_and_clear();
-        }
+        self.stop_and_clear();
         let cross = symbol_cross(&self.theme);
         match self.color {
             ColorLevel::None => {
@@ -115,11 +137,7 @@ impl Spinner {
 
 impl Drop for Spinner {
     fn drop(&mut self) {
-        if let Some(pb) = &self.pb
-            && !pb.is_finished()
-        {
-            pb.finish_and_clear();
-        }
+        self.stop_and_clear();
     }
 }
 

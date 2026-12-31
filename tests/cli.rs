@@ -740,7 +740,7 @@ fn test_interactive_shell_cancel_and_clear() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "Cancelled all active downloads and cleared queue",
+            "No active downloads or queued tasks to cancel",
         ))
         .stdout(predicate::str::contains("Thanks for using DWDR!"));
 }

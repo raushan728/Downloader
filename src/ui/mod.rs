@@ -1,6 +1,7 @@
 pub mod banner;
 pub mod card;
 pub mod format_table;
+pub mod markdown;
 pub mod progress;
 pub mod smooth;
 pub mod spinner;

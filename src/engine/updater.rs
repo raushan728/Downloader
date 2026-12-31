@@ -7,11 +7,89 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use colored::Colorize;
+use indicatif::{ProgressBar, ProgressStyle};
 use sha2::{Digest, Sha256};
 
 use crate::engine::paths::{get_ffmpeg_path, get_ytdlp_path};
 use crate::ui::UiContext;
 use crate::ui::spinner::Spinner;
+use crate::ui::theme::{ColorLevel, SPINNER_ASCII, SPINNER_UNICODE, ThemeMode};
+
+fn copy_response_with_progress(
+    mut response: reqwest::blocking::Response,
+    spinner: &Spinner,
+    label: &str,
+    writer: &mut dyn Write,
+) -> Result<(), String> {
+    let ctx = UiContext::get();
+    let total = response.content_length();
+    let pb = if ctx.animations && ctx.is_tty && ctx.color_level != ColorLevel::None {
+        spinner.stop_and_clear();
+        let bar = match total {
+            Some(len) if len > 0 => {
+                let b = ProgressBar::new(len);
+                let chars = match ctx.theme {
+                    ThemeMode::Unicode => "█▉▊▋▌▍▎▏ ",
+                    ThemeMode::Ascii => "#>- ",
+                };
+                if let Ok(style) = ProgressStyle::default_bar().template(
+                    "{prefix:.cyan.bold} [{bar:28.cyan/blue}] {bytes}/{total_bytes} ({percent}%)",
+                ) {
+                    b.set_style(style.progress_chars(chars));
+                }
+                b
+            }
+            _ => {
+                let b = ProgressBar::new_spinner();
+                let ticks = match ctx.theme {
+                    ThemeMode::Unicode => SPINNER_UNICODE,
+                    ThemeMode::Ascii => SPINNER_ASCII,
+                };
+                if let Ok(style) = ProgressStyle::default_spinner()
+                    .tick_strings(ticks)
+                    .template("{spinner:.cyan} {prefix} {bytes}")
+                {
+                    b.set_style(style);
+                }
+                b.enable_steady_tick(Duration::from_millis(80));
+                b
+            }
+        };
+        bar.set_prefix(label.to_string());
+        Some(bar)
+    } else {
+        None
+    };
+
+    struct ProgressBarGuard(Option<ProgressBar>);
+    impl Drop for ProgressBarGuard {
+        fn drop(&mut self) {
+            if let Some(ref b) = self.0 {
+                b.finish_and_clear();
+            }
+        }
+    }
+    let pb_guard = ProgressBarGuard(pb);
+
+    let mut buf = [0u8; 16384];
+    loop {
+        let n = match response.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("Failed to read response bytes: {}", e)),
+        };
+        if n == 0 {
+            break;
+        }
+        writer
+            .write_all(&buf[..n])
+            .map_err(|e| format!("Failed to write downloaded bytes: {}", e))?;
+        if let Some(ref b) = pb_guard.0 {
+            b.inc(n as u64);
+        }
+    }
+    Ok(())
+}
 
 /// Validates binary file integrity via minimum filesize, executable magic headers, and test execution.
 pub fn is_valid_executable(path: &Path, is_ffmpeg: bool) -> bool {
@@ -243,6 +321,16 @@ pub fn download_with_retry(
     max_retries: u32,
     initial_delay: Duration,
 ) -> Result<DownloadedResponse, String> {
+    download_with_retry_with_progress(client, url, max_retries, initial_delay, None)
+}
+
+fn download_with_retry_with_progress(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    max_retries: u32,
+    initial_delay: Duration,
+    progress_ctx: Option<(&Spinner, &str)>,
+) -> Result<DownloadedResponse, String> {
     let mut last_error = String::new();
     let mut delay = initial_delay;
 
@@ -251,10 +339,20 @@ pub fn download_with_retry(
             Ok(response) => {
                 let status = response.status();
                 if status.is_success() {
-                    match response.bytes() {
-                        Ok(body) => return Ok(DownloadedResponse::new(status, body.to_vec())),
+                    let body_res = if let Some((spinner, label)) = progress_ctx {
+                        let mut buf = Vec::new();
+                        copy_response_with_progress(response, spinner, label, &mut buf)
+                            .map(|()| buf)
+                    } else {
+                        response
+                            .bytes()
+                            .map(|b| b.to_vec())
+                            .map_err(|e| format!("Body stream interrupted: {}", e))
+                    };
+                    match body_res {
+                        Ok(body) => return Ok(DownloadedResponse::new(status, body)),
                         Err(e) => {
-                            last_error = format!("Body stream interrupted: {}", e);
+                            last_error = e;
                             if attempt < max_retries {
                                 std::thread::sleep(delay);
                                 delay = delay.saturating_mul(2).min(Duration::from_secs(30));
@@ -312,11 +410,15 @@ pub fn update_ytdlp_engine() -> Result<(), String> {
 
     let url = get_ytdlp_download_url();
     let client = create_http_client("dwdr-cli/1.0")?;
-    let response = download_with_retry(&client, &url, 5, Duration::from_millis(1000))?;
+    let response = download_with_retry_with_progress(
+        &client,
+        &url,
+        5,
+        Duration::from_millis(1000),
+        Some((&spinner, "yt-dlp")),
+    )?;
 
-    let bytes = response
-        .bytes()
-        .map_err(|e| format!("Failed to read response bytes: {}", e))?;
+    let bytes = response.bytes()?;
 
     if let Some(parent) = yt_dlp_path.parent()
         && !parent.exists()
@@ -395,7 +497,13 @@ pub fn update_ffmpeg_engine() -> Result<(), String> {
 
     let url = get_ffmpeg_download_url();
     let client = create_http_client("dwdr-cli/1.0")?;
-    let response = download_with_retry(&client, &url, 5, Duration::from_millis(1000))?;
+    let response = download_with_retry_with_progress(
+        &client,
+        &url,
+        5,
+        Duration::from_millis(1000),
+        Some((&spinner, "FFmpeg")),
+    )?;
 
     let expected_filename = if cfg!(target_os = "windows") {
         "ffmpeg.exe"
@@ -451,9 +559,7 @@ pub fn update_ffmpeg_engine() -> Result<(), String> {
             return Err("FFmpeg executable not found in the downloaded archive".to_string());
         }
     } else {
-        let bytes = response
-            .bytes()
-            .map_err(|e| format!("Failed to read response bytes: {}", e))?;
+        let bytes = response.bytes()?;
         let mut out_file = std::fs::File::create(&tmp_ffmpeg)
             .map_err(|e| format!("Failed to create temporary FFmpeg file: {}", e))?;
         out_file
@@ -694,6 +800,7 @@ pub fn update_self() -> Result<(), String> {
                     expected, actual_hash
                 ));
             }
+            spinner.stop_and_clear();
             println!("{}", "INFO: SHA256 checksum verified.".green());
         }
     }

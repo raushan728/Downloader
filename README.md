@@ -3,12 +3,6 @@
   <p>A high-performance, self-contained terminal media downloader for Windows, macOS, and Linux.</p>
 
   [Installation] | [Commands] | [Examples] | [Configuration] | [Architecture] | [Changelog] | [Contributing]
-
-  <br><br>
-
-  <img src="assets/demo.gif" alt="DWDR Interactive Shell Walkthrough" width="100%">
-  <br>
-  <sub><i>Interactive Shell Walkthrough &middot; <a href="assets/demo.mp4">MP4 Video</a></i></sub>
 </div>
 
 Source code repository for [DWDR]. It contains the CLI engine, interactive terminal shell, and configuration manager.

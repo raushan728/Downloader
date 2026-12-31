@@ -1,6 +1,6 @@
 # Command Reference Catalog
 
-DWDR provides a total of **21 primary commands and subcommands** across three execution contexts: Direct CLI invocation, Subcommand dispatch, and the Interactive REPL Shell.
+DWDR provides a total of **22 primary commands and subcommands** across three execution contexts: Direct CLI invocation, Subcommand dispatch, and the Interactive REPL Shell.
 
 ---
 
@@ -8,7 +8,7 @@ DWDR provides a total of **21 primary commands and subcommands** across three ex
 
 | Command | Execution Context | Arguments / Flags | Purpose | Example |
 | :--- | :--- | :--- | :--- | :--- |
-| `dwdr <URL>` | Direct CLI | `<URL>` (string) `[-f, --force]` `[--no-animation]` `[-q, --quiet]` `[--cookies <BROWSER_OR_FILE>]` | Downloads media immediately using Smart Quality Fallback; `--force` overwrites existing destination files; `--cookies` authenticates with platform session. | `dwdr "https://youtu.be/VIDEO_ID" --cookies brave` |
+| `dwdr <URL>` | Direct CLI | `<URL>` (string) `[-f, --force]` `[--no-animation]` `[-q, --quiet]` `[--show-desc]` `[--cookies <BROWSER_OR_FILE>]` | Downloads media immediately using Smart Quality Fallback; `--force` overwrites existing destination files; `--show-desc` expands the video description; `--cookies` authenticates with platform session. | `dwdr "https://youtu.be/VIDEO_ID" --cookies brave` |
 | `dwdr` | Direct CLI | None | Launches the interactive terminal REPL shell for continuous URL inspection and downloading. | `dwdr` |
 | `dwdr -h`, `--help` | Direct CLI | None | Prints command syntax, global flags, usage examples, and interactive shell commands. | `dwdr --help` |
 | `dwdr -V`, `--version` | Direct CLI | None | Prints the compiled DWDR binary version string. | `dwdr --version` |
@@ -23,12 +23,13 @@ DWDR provides a total of **21 primary commands and subcommands** across three ex
 | `list` | Interactive Shell (REPL) | None | Displays a clean session report of all downloads, verifying physical file existence on disk. | `dwdr > list` |
 | `queue` | Interactive Shell (REPL) | None | Inspects queued waiting tasks, ordered queue positions, and parallel concurrency limits. | `dwdr > queue` |
 | `queue live` / `queue -l` | Interactive Shell (REPL) | None | Launches an in-place real-time visual monitor of queue slots and active task progress. | `dwdr > queue live` |
-| `active` | Interactive Shell (REPL) | None | Displays an instantaneous snapshot of currently downloading tasks without entering live view. | `dwdr > active` |
-| `wait` | Interactive Shell (REPL) | None | Waits for all active and queued background downloads to finish. | `dwdr > wait` |
-| `cancel` | Interactive Shell (REPL) | None | Cancels all currently running background downloads and flushes the waiting queue. | `dwdr > cancel` |
-| `cls` / `clear` | Interactive Shell (REPL) | None | Clears the terminal screen buffer within an active shell session. | `dwdr > clear` |
+| `active` | Interactive Shell (REPL) | None | Displays an instantaneous status snapshot of currently active and queued tasks without entering live view. | `dwdr > active` |
+| `wait` | Interactive Shell (REPL) | None | Waits for all active and queued background downloads to finish (press `Esc` or `q` to detach). | `dwdr > wait` |
+| `cancel` | Interactive Shell (REPL) | None | Cancels active downloads, clears the queue, and reports cancelled counts. | `dwdr > cancel` |
+| `desc` / `desc on` / `desc off` | Interactive Shell (REPL) | None | Displays the last fetched media description, or toggles automatic description output. | `dwdr > desc` |
+| `cls` / `clear` | Interactive Shell (REPL) | None | Clears the terminal screen buffer and preserves the startup banner. | `dwdr > clear` |
 | `help` | Interactive Shell (REPL) | None | Displays interactive shell command summary and usage tips. | `dwdr > help` |
-| `exit` / `quit` | Interactive Shell (REPL) | None | Exits the interactive shell (prompts confirmation if background downloads are active). | `dwdr > exit` |
+| `exit` / `quit` / `q` | Interactive Shell (REPL) | None | Exits the interactive shell (prompts confirmation if background downloads are active). | `dwdr > exit` |
 
 ---
 

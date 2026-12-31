@@ -19,10 +19,11 @@ INTERACTIVE SHELL COMMANDS:\n\
     queue             Inspect queued tasks and concurrency limits (use 'queue live' for real-time monitor)\n\
     wait              Wait for all active and queued downloads to finish\n\
     cancel            Cancel active downloads and clear queue\n\
+    desc              Show or toggle full video description for the last media\n\
     config / settings Configure download directory, default quality, and limits\n\
     cls / clear       Clear terminal screen\n\
     help              Display available interactive shell commands\n\
-    exit / quit       Cancel pending tasks and exit shell"
+    exit / quit / q   Cancel pending tasks and exit shell"
 )]
 pub struct Cli {
     /// Starts downloading the specified media URL directly without launching the interactive shell.
@@ -39,6 +40,10 @@ pub struct Cli {
     /// Suppress banner and non-essential output.
     #[arg(short, long)]
     pub quiet: bool,
+
+    /// Show full video description in terminal output.
+    #[arg(long)]
+    pub show_desc: bool,
 
     /// Browser name (e.g. brave, chrome, edge, firefox, auto) or path to cookies.txt for platform authentication.
     #[arg(long)]
