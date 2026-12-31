@@ -9,6 +9,40 @@ pub enum ThemeMode {
     Ascii,
 }
 
+/// Detects legacy/native terminals (e.g. Windows Conhost, Linux tty, dumb/vt100) where
+/// Unicode box-drawing or 24-bit TrueColor can misalign or render washed-out colors.
+pub fn is_native_legacy_terminal() -> bool {
+    let has_modern_host = std::env::var_os("VSCODE_PID").is_some()
+        || std::env::var_os("WT_SESSION").is_some()
+        || std::env::var("TERM_PROGRAM").ok().is_some_and(|p| {
+            matches!(
+                p.as_str(),
+                "vscode" | "iTerm.app" | "WezTerm" | "Alacritty" | "kitty" | "ghostty"
+            )
+        });
+    if has_modern_host {
+        return false;
+    }
+
+    if let Ok(term) = std::env::var("TERM")
+        && matches!(
+            term.as_str(),
+            "dumb" | "linux" | "vt100" | "vt220" | "xterm"
+        )
+    {
+        return true;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        true
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
 impl ThemeMode {
     /// Detects the optimal theme mode based on terminal capabilities.
     pub fn detect(preference: &str) -> Self {
@@ -16,7 +50,9 @@ impl ThemeMode {
             "ascii" => ThemeMode::Ascii,
             "unicode" => ThemeMode::Unicode,
             _ => {
-                if supports_unicode::on(supports_unicode::Stream::Stdout) {
+                if is_native_legacy_terminal() {
+                    ThemeMode::Ascii
+                } else if supports_unicode::on(supports_unicode::Stream::Stdout) {
                     ThemeMode::Unicode
                 } else {
                     ThemeMode::Ascii

@@ -8,7 +8,7 @@ DWDR provides a total of **22 primary commands and subcommands** across three ex
 
 | Command | Execution Context | Arguments / Flags | Purpose | Example |
 | :--- | :--- | :--- | :--- | :--- |
-| `dwdr <URL>` | Direct CLI | `<URL>` (string) `[-f, --force]` `[--no-animation]` `[-q, --quiet]` `[--show-desc]` `[--cookies <BROWSER_OR_FILE>]` | Downloads media immediately using Smart Quality Fallback; `--force` overwrites existing destination files; `--show-desc` expands the video description; `--cookies` authenticates with platform session. | `dwdr "https://youtu.be/VIDEO_ID" --cookies brave` |
+| `dwdr <URL>` | Direct CLI | `<URL>` (string) `[-f, --force]` `[--no-animation]` `[-q, --quiet]` `[--show-desc]` `[--native-term]` `[--cookies <BROWSER_OR_FILE>]` | Downloads media immediately using Smart Quality Fallback; `--force` overwrites existing destination files; `--show-desc` expands the video description; `--native-term` uses ASCII/256-color safe rendering; `--cookies` authenticates with platform session. | `dwdr "https://youtu.be/VIDEO_ID" --cookies brave` |
 | `dwdr` | Direct CLI | None | Launches the interactive terminal REPL shell for continuous URL inspection and downloading. | `dwdr` |
 | `dwdr -h`, `--help` | Direct CLI | None | Prints command syntax, global flags, usage examples, and interactive shell commands. | `dwdr --help` |
 | `dwdr -V`, `--version` | Direct CLI | None | Prints the compiled DWDR binary version string. | `dwdr --version` |

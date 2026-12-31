@@ -1,7 +1,7 @@
 use colored::Colorize;
 use unicode_width::UnicodeWidthStr;
 
-use crate::ui::markdown::render_neon_rule;
+use crate::ui::markdown::{render_neon_rule, style_muted};
 use crate::ui::theme::{ColorLevel, ThemeMode, box_chars, style_cyan_to_green};
 
 /// Renders a startup banner for interactive REPL shell.
@@ -63,13 +63,12 @@ pub fn render_banner(theme: &ThemeMode, color: ColorLevel, quiet: bool) -> Strin
         ColorLevel::TrueColor => "\x1b[38;2;168;85;247m'help'\x1b[0m".to_string(),
         _ => "'help'".magenta().bold().to_string(),
     };
-    let line2_styled = match color {
-        ColorLevel::TrueColor => format!(
-            "  \x1b[38;2;160;175;195mType a URL to start, {} \x1b[38;2;160;175;195mfor commands\x1b[0m",
-            help_kw
-        ),
-        _ => format!("  Type a URL to start, {} for commands", help_kw),
-    };
+    let line2_styled = format!(
+        "  {} {} {}",
+        style_muted("Type a URL to start,", color),
+        help_kw,
+        style_muted("for commands", color)
+    );
 
     let top = format!("{}{}{}", left_top, h_grad, right_top);
     let mid1 = format!("{}{}{}{}", v_left, line1_styled, " ".repeat(pad1), v_right);

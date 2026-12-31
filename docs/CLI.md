@@ -22,6 +22,7 @@ dwdr [COMMAND]
 | `--no-animation` | Disables dynamic terminal animations, spinners, and live progress bars (forces plain linear output). |
 | `-q`, `--quiet` | Suppresses the startup banner, non-essential greetings, and informational status chatter. |
 | `--show-desc` | Shows the full video description in terminal output (hidden by default). |
+| `--native-term` | Uses ASCII borders and 256-color safe output for native or legacy terminals. |
 | `--cookies <BROWSER_OR_FILE>` | Browser name (`brave`, `chrome`, `edge`, `firefox`, `opera`, `vivaldi`, `chromium`, `safari`, `auto`) or path to `cookies.txt` for Smart Cookie Fallback authentication. |
 | `-h`, `--help` | Prints help information, commands, and examples. |
 | `-V`, `--version` | Prints compiled binary version information. |

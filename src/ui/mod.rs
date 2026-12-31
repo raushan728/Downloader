@@ -13,7 +13,7 @@ use std::io::{IsTerminal, stdout};
 use std::sync::RwLock;
 
 use crate::config::manager::DwdrConfig;
-use crate::ui::theme::{ColorLevel, ThemeMode};
+use crate::ui::theme::{ColorLevel, ThemeMode, is_native_legacy_terminal};
 
 /// Central runtime context managing display mode, colors, animations, and terminal geometry.
 #[derive(Debug, Clone)]
@@ -44,13 +44,26 @@ impl UiContext {
     }
 
     pub fn init(config: &DwdrConfig, no_animation: bool, quiet: bool) -> UiContext {
+        Self::init_with_options(config, no_animation, quiet, false)
+    }
+
+    pub fn init_with_options(
+        config: &DwdrConfig,
+        no_animation: bool,
+        quiet: bool,
+        native_term: bool,
+    ) -> UiContext {
         let is_tty = stdout().is_terminal();
         let is_no_color = std::env::var("NO_COLOR").is_ok_and(|v| !v.is_empty());
-        let color_level = if !is_tty || is_no_color {
+        let use_native = native_term || is_native_legacy_terminal();
+        let mut color_level = if !is_tty || is_no_color {
             ColorLevel::None
         } else {
             ColorLevel::detect()
         };
+        if use_native && color_level == ColorLevel::TrueColor {
+            color_level = ColorLevel::Ansi256;
+        }
 
         if color_level == ColorLevel::None {
             colored::control::set_override(false);
@@ -61,8 +74,14 @@ impl UiContext {
         let animations =
             is_tty && config.animations && !no_animation && color_level != ColorLevel::None;
 
+        let theme = if native_term {
+            ThemeMode::Ascii
+        } else {
+            ThemeMode::detect(&config.theme)
+        };
+
         let ctx = UiContext {
-            theme: ThemeMode::detect(&config.theme),
+            theme,
             color_level,
             animations,
             is_tty,

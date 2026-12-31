@@ -37,11 +37,11 @@ fn style_inline_code(text: &str, color: ColorLevel) -> String {
     }
 }
 
-fn style_muted(text: &str, color: ColorLevel) -> String {
+pub fn style_muted(text: &str, color: ColorLevel) -> String {
     match color {
         ColorLevel::TrueColor => format!("\x1b[38;2;135;150;170m{}\x1b[0m", text),
         ColorLevel::Ansi256 => format!("\x1b[38;5;245m{}\x1b[0m", text),
-        ColorLevel::Ansi16 => text.dimmed().to_string(),
+        ColorLevel::Ansi16 => text.white().to_string(),
         ColorLevel::None => text.to_string(),
     }
 }
@@ -185,10 +185,7 @@ pub fn render_sweep_bar(width: usize, tick: u64, theme: &ThemeMode, color: Color
             let ratio = ((i + sweep_len).saturating_sub(pos)) as f64 / (sweep_len as f64);
             out.push_str(&style_cyan_to_green(sweep_ch, ratio, color));
         } else {
-            match color {
-                ColorLevel::None => out.push(track_ch),
-                _ => out.push_str(&track_ch.to_string().bright_black().to_string()),
-            }
+            out.push_str(&style_muted(&track_ch.to_string(), color));
         }
     }
     out

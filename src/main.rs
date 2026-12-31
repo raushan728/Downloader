@@ -1,4 +1,6 @@
-use clap::Parser;
+use std::io::{IsTerminal, stdout};
+
+use clap::{CommandFactory, Parser, error::ErrorKind};
 use colored::Colorize;
 use dwdr::cli::router::{Cli, Commands};
 use dwdr::cli::shell::{process_url_ext, reset_terminal_state, start_repl};
@@ -7,6 +9,8 @@ use dwdr::engine::downloader::cancel_direct_download;
 use dwdr::engine::queue::cancel_global_downloads;
 use dwdr::engine::updater::{update_core_engines, update_self};
 use dwdr::ui::UiContext;
+use dwdr::ui::markdown::render_markdown;
+use dwdr::ui::theme::{ColorLevel, ThemeMode};
 
 fn main() {
     #[cfg(target_os = "windows")]
@@ -50,7 +54,62 @@ fn main() {
         std::process::exit(130);
     });
 
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(c) => c,
+        Err(e) if e.kind() == ErrorKind::DisplayHelp && stdout().is_terminal() => {
+            let mut cmd = Cli::command();
+            let mut help = cmd.render_long_help().to_string();
+            let is_no_color = std::env::var("NO_COLOR").is_ok_and(|v| !v.is_empty());
+            let native_flag = std::env::args().any(|a| a == "--native-term");
+            let theme = if native_flag {
+                ThemeMode::Ascii
+            } else {
+                ThemeMode::detect("auto")
+            };
+            let color = if is_no_color {
+                ColorLevel::None
+            } else {
+                ColorLevel::detect()
+            };
+            if theme == ThemeMode::Unicode && color != ColorLevel::None {
+                let md_footer = "\
+## Examples
+- `dwdr \"https://youtube.com/...\"` — Quick download with Smart Fallback
+- `dwdr` — Open Interactive Terminal Shell
+- `dwdr config` — Open Interactive Settings Menu
+- `dwdr config set quality 720p` — Change default download quality
+- `dwdr update` — Force update dependencies
+- `dwdr self-update` — Update the DWDR CLI tool itself
+
+## Interactive Shell Commands
+- `<URL>` — Start downloading media stream (managed via queue)
+- `status` — Real-time live progress monitor of active downloads
+- `list` — Summary status report of all downloads in session
+- `queue` — Inspect queued tasks and concurrency limits (`queue live` for real-time)
+- `wait` — Wait for all active and queued downloads to finish (`Esc`/`q` to detach)
+- `cancel` — Cancel active downloads and clear queue
+- `desc` — Show or toggle full video description for the last media
+- `config` / `settings` — Configure download directory, default quality, and limits
+- `cls` / `clear` — Clear terminal screen while preserving banner
+- `help` — Display available interactive shell commands
+- `exit` / `quit` / `q` — Cancel pending tasks and exit shell";
+                if let Some(idx) = help.find("EXAMPLES:") {
+                    help.truncate(idx);
+                }
+                let rendered_md = render_markdown(
+                    md_footer,
+                    &theme,
+                    color,
+                    UiContext::current_width().saturating_sub(2).max(24),
+                );
+                println!("{}\n{}", help.trim_end(), rendered_md);
+            } else {
+                print!("{}", help);
+            }
+            return;
+        }
+        Err(e) => e.exit(),
+    };
     let mut config = ConfigManager::load();
     if let Some(ref cookies_override) = cli.cookies {
         match normalize_cookie_value(cookies_override) {
@@ -76,7 +135,7 @@ fn main() {
             }
         }
     }
-    UiContext::init(&config, cli.no_animation, cli.quiet);
+    UiContext::init_with_options(&config, cli.no_animation, cli.quiet, cli.native_term);
 
     if let Some(url) = cli.url {
         let result = process_url_ext(&url, &mut config, cli.force, cli.show_desc);

@@ -1,9 +1,21 @@
+use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{Parser, Subcommand};
+
+fn cli_styles() -> Styles {
+    Styles::styled()
+        .header(AnsiColor::BrightCyan.on_default() | Effects::BOLD)
+        .usage(AnsiColor::BrightCyan.on_default() | Effects::BOLD)
+        .literal(AnsiColor::BrightGreen.on_default() | Effects::BOLD)
+        .placeholder(AnsiColor::BrightMagenta.on_default())
+        .valid(AnsiColor::Green.on_default())
+        .invalid(AnsiColor::Red.on_default() | Effects::BOLD)
+}
 
 #[derive(Parser, Debug)]
 #[command(
     name = "dwdr",
     version,
+    styles = cli_styles(),
     about = "DWDR - The Ultimate Terminal Media Downloader",
     long_about = "EXAMPLES:\n\
     dwdr \"https://youtube.com/...\" # Quick download with Smart Fallback\n\
@@ -44,6 +56,10 @@ pub struct Cli {
     /// Show full video description in terminal output.
     #[arg(long)]
     pub show_desc: bool,
+
+    /// Use ASCII borders and 256-color safe output for native/legacy terminals.
+    #[arg(long)]
+    pub native_term: bool,
 
     /// Browser name (e.g. brave, chrome, edge, firefox, auto) or path to cookies.txt for platform authentication.
     #[arg(long)]
