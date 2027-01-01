@@ -105,35 +105,31 @@ pub fn render_neon_rule(width: usize, theme: &ThemeMode, color: ColorLevel) -> S
     out
 }
 
-/// Renders text with a left-to-right running 4-color neon shimmer wave.
+/// Renders text with a calm, left-to-right running 2-color neon shimmer wave.
 pub fn render_shimmer_text(text: &str, tick: u64, color: ColorLevel) -> String {
     if color == ColorLevel::None || text.is_empty() {
         return text.to_string();
     }
 
-    const STOPS_RGB: [(u8, u8, u8); 4] = [
-        (0, 229, 255),
-        (59, 130, 246),
-        (168, 85, 247),
-        (16, 235, 160),
-    ];
+    const COLOR_A: (u8, u8, u8) = (0, 229, 255); // Electric Cyan
+    const COLOR_B: (u8, u8, u8) = (16, 235, 160); // Neon Emerald
 
     let chars: Vec<char> = text.chars().collect();
     let len = chars.len().max(1);
-    let offset = (tick as usize) % (len + 8);
+    // Advance 1 step every ~1s (12 x 80ms ticks) so the shimmer moves calmly.
+    let offset = (tick as usize / 12) % (len + 10);
     let mut out = String::with_capacity(text.len() * 22 + 4);
 
     for (i, &ch) in chars.iter().enumerate() {
-        // Shift phase left-to-right as `tick` advances.
-        let shifted = (i + len + 8).saturating_sub(offset) % 16;
-        let t = (shifted as f64 / 15.0) * 3.0;
-        let seg = (t.floor() as usize).min(2);
-        let frac = t - (seg as f64);
-        let (r0, g0, b0) = STOPS_RGB[seg];
-        let (r1, g1, b1) = STOPS_RGB[seg + 1];
-        let r = (r0 as f64 + (r1 as f64 - r0 as f64) * frac).round() as u8;
-        let g = (g0 as f64 + (g1 as f64 - g0 as f64) * frac).round() as u8;
-        let b = (b0 as f64 + (b1 as f64 - b0 as f64) * frac).round() as u8;
+        let dist = (i + len + 10).saturating_sub(offset) % 16;
+        let frac = if dist < 8 {
+            dist as f64 / 7.0
+        } else {
+            (15 - dist) as f64 / 7.0
+        };
+        let r = (COLOR_A.0 as f64 + (COLOR_B.0 as f64 - COLOR_A.0 as f64) * frac).round() as u8;
+        let g = (COLOR_A.1 as f64 + (COLOR_B.1 as f64 - COLOR_A.1 as f64) * frac).round() as u8;
+        let b = (COLOR_A.2 as f64 + (COLOR_B.2 as f64 - COLOR_A.2 as f64) * frac).round() as u8;
 
         match color {
             ColorLevel::TrueColor => {
@@ -144,14 +140,8 @@ pub fn render_shimmer_text(text: &str, tick: u64, color: ColorLevel) -> String {
                 out.push_str(&format!("\x1b[38;5;{}m{}", code, ch));
             }
             ColorLevel::Ansi16 => {
-                let idx = (shifted / 4).min(3);
                 let s = ch.to_string();
-                let styled = match idx {
-                    0 => s.cyan(),
-                    1 => s.blue(),
-                    2 => s.magenta(),
-                    _ => s.green(),
-                };
+                let styled = if frac < 0.5 { s.cyan() } else { s.green() };
                 out.push_str(&styled.to_string());
             }
             ColorLevel::None => unreachable!(),

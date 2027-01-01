@@ -226,10 +226,9 @@ pub fn resolve_media_to_download_ext(
 ) -> Option<ResolvedMedia> {
     if !is_valid_url(url) {
         eprintln!(
-            "{}",
-            "\nERROR: Invalid URL provided. It must start with http:// or https://\n"
-                .red()
-                .bold()
+            "{}\n  {}\n",
+            "ERROR: Invalid URL provided".red().bold(),
+            "help: URLs must begin with http:// or https://".cyan()
         );
         return None;
     }
@@ -240,13 +239,11 @@ pub fn resolve_media_to_download_ext(
 
     if let Err(e) = ensure_dependencies() {
         eprintln!(
-            "{}",
-            format!(
-                "\nERROR: Failed to setup engine: {}\nTip: Check your connection or run 'dwdr update' to retry.\n",
-                e
-            )
+            "{}\n  {}\n",
+            format!("\nERROR: failed to setup engine: {}", e)
                 .red()
-                .bold()
+                .bold(),
+            "help: check your network connection or run 'dwdr update' to retry".cyan()
         );
         return None;
     }
@@ -838,10 +835,8 @@ fn read_shell_input(prompt: &str) -> Option<String> {
                 read_line_fallback(prompt)
             }
         };
-        if res.is_some()
-            && let Some(ref r) = rule
-        {
-            println!("{}", r);
+        if res.is_some() && rule.is_some() {
+            println!();
         }
         res
     } else {
@@ -1148,9 +1143,12 @@ pub fn start_repl(config: &mut DwdrConfig) {
                     }
                     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
                         println!(
-                            "{}",
-                            "\nERROR: Interactive configuration requires an interactive terminal (TTY).\nTip: In scripts or headless environments, use 'dwdr config set <key> <value>' instead.\n     Type 'help' to see all available commands.\n"
+                            "{}\n  {}\n",
+                            "\nERROR: Interactive configuration requires an interactive terminal (TTY)"
                                 .red()
+                                .bold(),
+                            "help: use 'dwdr config set <key> <value>' in scripts or headless environments"
+                                .cyan()
                         );
                         continue;
                     }
@@ -1232,7 +1230,6 @@ pub fn start_repl(config: &mut DwdrConfig) {
                     }
                     QueueManager::cancel_and_join(&queue_manager);
                     reset_terminal_state();
-                    println!("{}", "INFO: Thanks for using DWDR!".green());
                     break;
                 }
 
@@ -1246,13 +1243,15 @@ pub fn start_repl(config: &mut DwdrConfig) {
                 // Distinguish unknown shell commands from media URLs to guide users to 'help' rather than reporting "Invalid URL".
                 if !is_valid_url(clean_input) {
                     println!(
-                        "{}",
+                        "{}\n  {}\n",
                         format!(
-                            "\nERROR: Unrecognized command: \"{}\". Type a valid media URL, or 'help' for available commands.\nTip: URLs must begin with http:// or https://\n",
+                            "\nERROR: Unrecognized command: \"{}\"",
                             sanitize_display(input)
                         )
                         .red()
-                        .bold()
+                        .bold(),
+                        "help: enter a valid http(s) URL, or run 'help' for available commands"
+                            .cyan()
                     );
                     continue;
                 }
@@ -1333,7 +1332,6 @@ pub fn start_repl(config: &mut DwdrConfig) {
             None => {
                 QueueManager::cancel_and_join(&queue_manager);
                 reset_terminal_state();
-                println!("{}", "INFO: Thanks for using DWDR!".green());
                 break;
             }
         }

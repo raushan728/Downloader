@@ -673,8 +673,7 @@ fn test_interactive_shell_help_and_exit() {
         .stdout(predicate::str::contains("Available Commands:"))
         .stdout(predicate::str::contains("status"))
         .stdout(predicate::str::contains("list"))
-        .stdout(predicate::str::contains("queue"))
-        .stdout(predicate::str::contains("Thanks for using DWDR!"));
+        .stdout(predicate::str::contains("queue"));
 }
 
 #[test]
@@ -689,8 +688,7 @@ fn test_interactive_shell_status_list_queue_commands() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Active Downloads"))
-        .stdout(predicate::str::contains("Download Queue"))
-        .stdout(predicate::str::contains("Thanks for using DWDR!"));
+        .stdout(predicate::str::contains("Download Queue"));
 }
 
 #[test]
@@ -708,7 +706,7 @@ fn test_interactive_shell_unrecognized_command_guidance() {
             "ERROR: Unrecognized command: \"some_random_cmd\"",
         ))
         .stdout(predicate::str::contains(
-            "Type a valid media URL, or 'help' for available commands",
+            "enter a valid http(s) URL, or run 'help' for available commands",
         ));
 }
 
@@ -741,8 +739,7 @@ fn test_interactive_shell_cancel_and_clear() {
         .success()
         .stdout(predicate::str::contains(
             "No active downloads or queued tasks to cancel",
-        ))
-        .stdout(predicate::str::contains("Thanks for using DWDR!"));
+        ));
 }
 
 #[test]
@@ -758,8 +755,7 @@ fn test_interactive_shell_case_insensitivity() {
         .success()
         .stdout(predicate::str::contains("Available Commands:"))
         .stdout(predicate::str::contains("Active Downloads"))
-        .stdout(predicate::str::contains("Download Queue"))
-        .stdout(predicate::str::contains("Thanks for using DWDR!"));
+        .stdout(predicate::str::contains("Download Queue"));
 }
 
 #[test]
@@ -783,8 +779,7 @@ fn test_interactive_shell_url_extraction_failure_recovery() {
         .stdout(predicate::str::contains("Fetching media details"))
         .stderr(predicate::str::contains(
             "ERROR: Failed to extract video info",
-        ))
-        .stdout(predicate::str::contains("Thanks for using DWDR!"));
+        ));
 }
 
 #[test]
@@ -808,8 +803,7 @@ fn test_interactive_shell_uppercase_url() {
         .stdout(predicate::str::contains("Fetching media details"))
         .stderr(predicate::str::contains(
             "ERROR: Failed to extract video info",
-        ))
-        .stdout(predicate::str::contains("Thanks for using DWDR!"));
+        ));
 }
 
 #[test]
@@ -853,9 +847,8 @@ fn test_interactive_shell_config_in_non_tty() {
             "ERROR: Interactive configuration requires an interactive terminal (TTY)",
         ))
         .stdout(predicate::str::contains(
-            "Tip: In scripts or headless environments, use 'dwdr config set <key> <value>' instead.",
-        ))
-        .stdout(predicate::str::contains("Thanks for using DWDR!"));
+            "use 'dwdr config set <key> <value>'",
+        ));
 }
 
 #[test]
@@ -869,8 +862,7 @@ fn test_interactive_shell_queue_live_command() {
         .write_stdin("queue live\nexit\n")
         .assert()
         .success()
-        .stdout(predicate::str::contains("Download Queue"))
-        .stdout(predicate::str::contains("Thanks for using DWDR!"));
+        .stdout(predicate::str::contains("Download Queue"));
 }
 
 #[test]

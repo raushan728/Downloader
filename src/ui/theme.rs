@@ -75,6 +75,10 @@ impl ColorLevel {
         if std::env::var("NO_COLOR").is_ok_and(|v| !v.is_empty()) {
             return ColorLevel::None;
         }
+        // macOS Terminal.app only supports 256 colors, not 24-bit TrueColor.
+        if std::env::var("TERM_PROGRAM").ok().as_deref() == Some("Apple_Terminal") {
+            return ColorLevel::Ansi256;
+        }
         let has_truecolor_host = cfg!(target_os = "windows")
             || std::env::var_os("WT_SESSION").is_some()
             || std::env::var_os("VSCODE_PID").is_some()
@@ -261,6 +265,14 @@ mod tests {
     fn test_gradient_none() {
         let s = style_cyan_to_green("hello", 0.5, ColorLevel::None);
         assert_eq!(s, "hello");
+    }
+
+    #[test]
+    fn test_rgb_to_ansi256_bounds() {
+        assert_eq!(rgb_to_ansi256(0, 0, 0), 16);
+        assert_eq!(rgb_to_ansi256(255, 255, 255), 231);
+        let cyan = rgb_to_ansi256(0, 229, 255);
+        assert!((16..=231).contains(&cyan));
     }
 
     #[test]

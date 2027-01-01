@@ -1,6 +1,6 @@
 use std::io::{IsTerminal, stdout};
 
-use clap::{CommandFactory, Parser, error::ErrorKind};
+use clap::{ColorChoice, CommandFactory, Parser, error::ErrorKind};
 use colored::Colorize;
 use dwdr::cli::router::{Cli, Commands};
 use dwdr::cli::shell::{process_url_ext, reset_terminal_state, start_repl};
@@ -57,9 +57,13 @@ fn main() {
     let cli = match Cli::try_parse() {
         Ok(c) => c,
         Err(e) if e.kind() == ErrorKind::DisplayHelp && stdout().is_terminal() => {
-            let mut cmd = Cli::command();
-            let mut help = cmd.render_long_help().to_string();
             let is_no_color = std::env::var("NO_COLOR").is_ok_and(|v| !v.is_empty());
+            let mut cmd = Cli::command().color(if is_no_color {
+                ColorChoice::Never
+            } else {
+                ColorChoice::Always
+            });
+            let mut help = cmd.render_long_help().to_string();
             let native_flag = std::env::args().any(|a| a == "--native-term");
             let theme = if native_flag {
                 ThemeMode::Ascii
