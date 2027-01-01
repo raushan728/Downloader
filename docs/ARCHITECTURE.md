@@ -32,11 +32,11 @@ DWDR inspects format metadata and strictly prioritizes direct progressive stream
 `download_media` spawns `yt-dlp` with piped stdout and stderr, `--newline`, and structured `--progress-template` arguments. DWDR captures process streams to eliminate background engine noise (webpage extraction, stream notices, and intermediate file deletions) while draining stderr in a dedicated worker thread. 
 
 The UI engine (`src/ui/`) is designed with a pure functional architecture where rendering functions (`render_bar_pure`, `render_completion_card`, `render_error_card`, `build_format_table_options`) are side-effect-free and mathematically bounded to terminal widths:
-- **Sub-Character Blocks & Gradient**: Renders fractional 1/8th sub-character blocks (`▏▎▍▌▋▊▉█`) with smooth 24-bit TrueColor cyan-to-green gradient styling, degrading gracefully to 256-color, 16-color, or pure ASCII (`#`).
-- **EMA Speed Smoothing & Sparklines**: Smooths download speeds using Exponential Moving Averages (`SpeedSmoother`) and buffers a 20-sample sparkline history (`▁▂▃▅▇`).
-- **Responsive Layout**: Dynamically adapts progress columns across width breakpoints (wide `≥ 85`, compact `≥ 65`, narrow `≥ 45`), cleanly omitting sparklines and shrinking visual bars to avoid terminal line-wrapping and cursor jitter.
+- **Progress Blocks & Gradient**: Renders shaded progress blocks (`█▓▒░`) with smooth 24-bit TrueColor cyan-to-green gradient styling, degrading gracefully to 256-color, 16-color, or pure ASCII (`#`).
+- **EMA Speed Smoothing & Sparklines**: Smooths download speeds using Exponential Moving Averages (`SpeedSmoother`) and buffers a 20-sample sparkline history (`▁▂▃▅▇`) for completion summary cards.
+- **Responsive Layout**: Dynamically adapts progress columns across width breakpoints (wide `≥ 85`, compact `≥ 65`, narrow `≥ 45`), shrinking visual bars to avoid terminal line-wrapping and cursor jitter.
 - **Media Finalization Animation**: Displays an indeterminate bouncing block animation during track packaging and container correction.
-- **Boxed Summary & Error Cards**: Renders clean box-drawing completion cards (with elapsed time, average/peak speed, and file path) and error cards with automated troubleshooting hints (e.g., 403 stream refresh suggestions, geo-blocks, full disk warnings), protected against double-width CJK text distortion.
+- **Boxed Summary & Error Cards**: Renders clean box-drawing completion cards (with elapsed time, average/peak speed, speed sparkline, and file path) and error cards with automated troubleshooting hints (e.g., 403 stream refresh suggestions, geo-blocks, full disk warnings), protected against double-width CJK text distortion.
 - **Braille/ASCII Spinners & Title Updates**: Displays steady-ticking spinners (`Spinner`) with RAII `Drop` cleanup, OSC 0 window title updates sanitized against terminal escape sequence injection, and guarded OSC 9;4 OS taskbar progress indicators.
 
 ### 5. Native OS File System Integration
