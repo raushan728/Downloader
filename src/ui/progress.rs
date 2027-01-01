@@ -364,62 +364,46 @@ fn render_sub_character_bar(
 ) -> String {
     let ratio = (percent / 100.0).clamp(0.0, 1.0);
     let total_filled = ratio * (width as f64);
+
+    if theme == &ThemeMode::Unicode {
+        let filled = (total_filled.round() as usize).min(width);
+        let remaining = width.saturating_sub(filled);
+        let mut out = String::with_capacity(width * 32);
+
+        for i in 0..filled {
+            let block_ratio = (i as f64) / (width.max(1) as f64);
+            out.push_str(&style_cyan_to_green('█', block_ratio, color));
+        }
+        if remaining > 0 {
+            let track: String = std::iter::repeat_n('░', remaining).collect();
+            if color != ColorLevel::None {
+                out.push_str(&style_muted(&track, color));
+            } else {
+                out.push_str(&track);
+            }
+        }
+        return out;
+    }
+
     let full_blocks = total_filled.floor() as usize;
     let fraction = total_filled - (full_blocks as f64);
-
-    let full_char = match theme {
-        ThemeMode::Unicode => '█',
-        ThemeMode::Ascii => '#',
-    };
-
     let mut out = String::with_capacity(width * 32);
 
     for i in 0..full_blocks.min(width) {
         let block_ratio = (i as f64) / (width as f64);
-        out.push_str(&style_cyan_to_green(full_char, block_ratio, color));
+        out.push_str(&style_cyan_to_green('#', block_ratio, color));
     }
 
     if full_blocks < width {
-        let track_char = match theme {
-            ThemeMode::Unicode => '░',
-            ThemeMode::Ascii => ' ',
-        };
-        let push_track = |buf: &mut String, count: usize| {
-            if count == 0 {
-                return;
-            }
-            let raw: String = std::iter::repeat_n(track_char, count).collect();
-            if theme == &ThemeMode::Unicode && color != ColorLevel::None {
-                buf.push_str(&style_muted(&raw, color));
-            } else {
-                buf.push_str(&raw);
-            }
-        };
-
-        if theme == &ThemeMode::Unicode {
-            let edge_char = if fraction >= 0.75 {
-                Some('█')
-            } else if fraction >= 0.45 {
-                Some('▓')
-            } else if fraction >= 0.15 {
-                Some('▒')
-            } else {
-                None
-            };
-            if let Some(ch) = edge_char {
-                let block_ratio = (full_blocks as f64) / (width as f64);
-                out.push_str(&style_cyan_to_green(ch, block_ratio, color));
-            } else {
-                push_track(&mut out, 1);
-            }
-        } else if fraction >= 0.5 {
+        if fraction >= 0.5 {
             out.push('#');
         } else {
             out.push(' ');
         }
-
         let remaining = width.saturating_sub(full_blocks + 1);
-        push_track(&mut out, remaining);
+        for _ in 0..remaining {
+            out.push(' ');
+        }
     }
 
     out
